@@ -146,8 +146,9 @@ params, to avoid leaking ids to analytics. Keep that property.
 
 ## 6. Notifications both directions
 
-Reuse `queueMail` from `firebase/functions/src/helpers/mail.ts` with
-deterministic ids (see phase 2a § 5).
+Reuse `sendMail` from `firebase/functions/src/helpers/mail.ts` with
+event-derived idempotency keys (see phase 2a § 5 and `docs/mtmcya-mailer.md`).
+One recipient per message; `replyTo` the person who should get the answer.
 
 - Client approves or requests changes → notify the agency (the deliverable's
   relevant assignee and/or the project's manager). Without this the agency

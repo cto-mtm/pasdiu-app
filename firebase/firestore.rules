@@ -135,9 +135,10 @@ service cloud.firestore {
     // NOTE: billingEvents/{eventId} (Stripe webhook idempotency markers,
     // written by the functions API) deliberately has NO match block — it is
     // functions-only and stays client-inaccessible via the default deny.
-    // Likewise mail/{mailId} (the firestore-send-email extension's outbox,
-    // queued by the onInviteCreated function): no match block, so clients can
-    // NEVER write mail docs — that default deny is the anti-spam property.
+    // There is no mail outbox collection: email goes out through
+    // mtmcya-mailer from functions only (src/helpers/mail.ts), so clients
+    // have no path to send email at all. mailQuota/{id} (invite-email daily
+    // counters, helpers/mailLimits.ts) likewise has no match block.
 
     // Orgs: readable by members. Managers may rename and edit the workflow
     // pipeline; everything else on the org doc (ownerUid + the billing block:
@@ -209,7 +210,10 @@ service cloud.firestore {
       // future additive fields — pass without a rules change.
       match /invites/{inviteId} {
         allow read: if isManagerOf(orgId);
+        // invitedBy is pinned to the creator: the invite email's per-sender
+        // daily cap and replyTo (functions helpers/inviteMail.ts) trust it.
         allow create: if isManagerOf(orgId)
+          && request.resource.data.invitedBy == request.auth.uid
           && request.resource.data.status == 'pending'
           && validRole(request.resource.data.role)
           && request.resource.data.email == request.resource.data.email.lower()

@@ -2,7 +2,8 @@ import type { Firestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { renderInviteEmail } from "../email/inviteEmail.js";
 import { appUrl } from "./stripe.js";
-import { queueMail } from "./mail.js";
+import { isLocalMailSkip, sendMail, type SendMailResult } from "./mail.js";
+import { releaseInviteEmail, reserveInviteEmail, type InviteEmailLimit } from "./mailLimits.js";
 
 // Invite → email pipeline (the core of the onInviteCreated trigger in
 // src/index.ts, kept as a plain exported function so it's directly testable
@@ -14,31 +15,49 @@ export interface InviteDocData {
   role?: unknown;
   status?: unknown;
   locale?: unknown;
+  invitedBy?: unknown;
   orgName?: unknown; // optional denormalized org name (not written today)
 }
 
+export interface InviteEmailOptions {
+  /**
+   * Set by the resend endpoint: who is resending (counts against THEIR daily
+   * cap) and when. A resend is a new mail event, so it gets its own
+   * idempotency key — reusing the original one would just come back as a
+   * `duplicate` and send nothing — and is subject to the resend cooldown.
+   */
+  resend?: { by: string; at: number };
+}
+
+export type InviteEmailSkip = "not_pending" | "no_email" | "no_app_url" | InviteEmailLimit;
+
+export type InviteEmailOutcome = { skipped: InviteEmailSkip } | { sent: SendMailResult };
+
 /**
- * Queue the invite email for a newly created invite: renders the localized
- * email (invite.locale, 'en' fallback) and writes mail/{invite-{orgId}-{inviteId}}
- * for the firestore-send-email extension. The deterministic mail id makes
- * trigger retries/replays idempotent (the same doc is overwritten). Returns
- * true when a mail doc was queued, false when skipped (non-pending invite —
- * revoked/accepted docs must never email — or no usable email address).
+ * Send the invite email for a pending invite: renders the localized email
+ * (invite.locale, 'en' fallback) and hands it to mtmcya-mailer under the
+ * idempotency key `invite-{orgId}-{inviteId}`, so trigger retries/replays are
+ * deduplicated by the mailer. Replies go to the inviting manager.
+ *
+ * Skips (no send) for a non-pending invite — revoked/accepted docs must never
+ * email — no usable email address, deployed without APP_URL, or a hit limit
+ * (helpers/mailLimits.ts). Never throws on mail failures (sendMail doesn't).
  */
 export async function sendInviteEmailFor(
   db: Firestore,
   orgId: string,
   inviteId: string,
-  invite: InviteDocData
-): Promise<boolean> {
+  invite: InviteDocData,
+  { resend }: InviteEmailOptions = {}
+): Promise<InviteEmailOutcome> {
   if (invite.status !== "pending") {
     logger.warn("invite email skipped: status is not pending", { orgId, inviteId, status: invite.status });
-    return false;
+    return { skipped: "not_pending" };
   }
   const to = typeof invite.email === "string" ? invite.email : "";
   if (!to) {
     logger.warn("invite email skipped: no valid email address on invite doc", { orgId, inviteId });
-    return false;
+    return { skipped: "no_email" };
   }
 
   // Deployed Functions (K_SERVICE is Cloud Run's marker — absent in the
@@ -52,30 +71,30 @@ export async function sendInviteEmailFor(
       inviteId,
       K_SERVICE: process.env.K_SERVICE,
     });
-    return false;
+    return { skipped: "no_app_url" };
   }
 
+  // invitedBy is pinned to the creator's uid by firestore.rules.
+  const invitedBy = typeof invite.invitedBy === "string" ? invite.invitedBy : "";
+
   // Org name: prefer denormalized data on the invite, else read the org doc.
+  // Inviter: replies to a no-reply@ sender bounce, so route them to the
+  // manager who sent the invite (users/{uid} is identity-only: email lives there).
+  const [orgSnap, inviterSnap] = await Promise.all([
+    typeof invite.orgName === "string" && invite.orgName ? null : db.doc(`orgs/${orgId}`).get(),
+    invitedBy ? db.doc(`users/${invitedBy}`).get() : null,
+  ]);
   let orgName = typeof invite.orgName === "string" ? invite.orgName : "";
-  if (!orgName) {
-    const org = await db.doc(`orgs/${orgId}`).get();
-    const name = org.get("name") as unknown;
+  if (orgSnap) {
+    const name = orgSnap.get("name") as unknown;
     orgName = typeof name === "string" && name ? name : orgId;
   }
+  const inviterEmail = inviterSnap?.get("email") as unknown;
+  const replyTo = typeof inviterEmail === "string" && inviterEmail.includes("@") ? inviterEmail : undefined;
 
   // Same origin the billing redirects use (APP_URL, localhost:5173 in dev);
   // the route is the app's invite-accept page (see app/src/router).
   const inviteUrl = `${appUrl()}/invite/${orgId}/${inviteId}`;
-
-  logger.info("invite email rendering", {
-    orgId,
-    inviteId,
-    to,
-    orgName,
-    inviteUrl,
-    locale: invite.locale,
-    appUrlValue: appUrl(),
-  });
 
   const rendered = renderInviteEmail({
     orgName,
@@ -83,7 +102,31 @@ export async function sendInviteEmailFor(
     inviteUrl,
     locale: typeof invite.locale === "string" ? invite.locale : undefined,
   });
-  await queueMail(db, `invite-${orgId}-${inviteId}`, { to, ...rendered });
-  logger.info("invite email queued successfully", { orgId, inviteId, to, mailDocId: `invite-${orgId}-${inviteId}` });
-  return true;
+  const idempotencyKey = resend
+    ? `invite-${orgId}-${inviteId}-resend-${resend.at}`
+    : `invite-${orgId}-${inviteId}`;
+
+  // Reserve last, so nothing but the send sits between reserve and release.
+  const reserved = await reserveInviteEmail(db, {
+    orgId,
+    inviteId,
+    senderUid: resend ? resend.by : invitedBy,
+    resend: !!resend,
+    now: resend?.at,
+  });
+  if (reserved.limit) {
+    logger.warn("invite email skipped: limit reached", { orgId, inviteId, limit: reserved.limit });
+    return { skipped: reserved.limit };
+  }
+
+  const result = await sendMail({ to, ...rendered, replyTo, kind: "invite", idempotencyKey });
+  if (!result.ok && !isLocalMailSkip(result)) {
+    logger.warn("invite email not sent", { orgId, inviteId, status: result.status, error: result.error });
+    // The email never went out: lift the cooldown stamp and flag the row.
+    // Best-effort — the caller's outcome must not depend on this write.
+    await releaseInviteEmail(db, orgId, inviteId, reserved.reservation).catch((err: unknown) =>
+      logger.error("invite email release failed", { orgId, inviteId, error: String(err) })
+    );
+  }
+  return { sent: result };
 }

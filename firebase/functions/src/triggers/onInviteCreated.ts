@@ -3,15 +3,15 @@ import { logger } from "firebase-functions/v2";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { sendInviteEmailFor } from "../helpers/inviteMail.js";
 
-// NOTE: this function needs no secrets — invite emails are queued as mail/
-// docs and delivered by the firestore-send-email extension, which holds its
-// own SMTP credentials (extension config + its SMTP_PASSWORD secret, not here).
+// NOTE: this function needs no secrets — mtmcya-mailer authenticates it by the
+// runtime service account's Google ID token (MAILER_URL in functions/.env; see
+// docs/mtmcya-mailer.md).
 
 // Invite email: when a manager creates an invite (client-side write, gated by
-// firestore.rules), render the localized email and queue it as a `mail` doc
-// for the firestore-send-email extension (prod-only; see README "Invite
-// emails"). Thin wrapper — the logic lives in helpers/inviteMail.ts as a
-// plain function so integration tests call it directly (docs/testing.md).
+// firestore.rules), render the localized email and send it through
+// mtmcya-mailer (see README "Invite emails"). Thin wrapper — the logic lives
+// in helpers/inviteMail.ts as a plain function so integration tests call it
+// directly (docs/testing.md). Logs carry ids only — never the recipient.
 export const onInviteCreated = onDocumentCreated(
   {
     document: "orgs/{orgId}/invites/{inviteId}",
@@ -23,21 +23,14 @@ export const onInviteCreated = onDocumentCreated(
       return;
     }
     const { orgId, inviteId } = event.params;
-    const data = event.data.data();
-    logger.info("onInviteCreated triggered", {
-      orgId,
-      inviteId,
-      email: typeof data.email === "string" ? data.email : "<missing>",
-      status: data.status,
-    });
     try {
-      const queued = await sendInviteEmailFor(getFirestore(), orgId, inviteId, data);
-      if (queued) {
-        logger.info("invite email queued", { orgId, inviteId });
-      } else {
-        logger.warn("invite email was NOT queued (sendInviteEmailFor returned false)", { orgId, inviteId });
+      const outcome = await sendInviteEmailFor(getFirestore(), orgId, inviteId, event.data.data());
+      if ("sent" in outcome && outcome.sent.ok && "mailId" in outcome.sent) {
+        logger.info("invite email queued", { orgId, inviteId, mailId: outcome.sent.mailId });
       }
     } catch (err) {
+      // Only Firestore reads can throw here (sendMail never does); the invite
+      // itself already exists, so there is nothing to fail — log and move on.
       logger.error("invite email failed with exception", { orgId, inviteId, error: String(err) });
     }
   }

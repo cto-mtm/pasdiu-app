@@ -177,6 +177,8 @@ export function mapInvite(id: string, d: DocData): Invite {
     invitedBy: str(d, 'invitedBy'),
     locale: d.locale as Invite['locale'],
     expiresAt: toDate(d.expiresAt),
+    emailSkipped:
+      d.emailSkipped === 'daily_limit' || d.emailSkipped === 'send_failed' ? d.emailSkipped : undefined,
   }
 }
 

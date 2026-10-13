@@ -218,6 +218,14 @@ onMounted(load)
                   class="ml-1 rounded px-1.5 py-0.5 text-xs font-medium"
                   style="background: color-mix(in srgb, var(--accent-amber) 15%, transparent); color: var(--accent-amber);"
                 >{{ t('team.expired') }}</span>
+                <!-- The invite exists but its latest email didn't go out (daily
+                     cap, or the mailer failed) — copy the link or resend. -->
+                <span
+                  v-else-if="inv.emailSkipped"
+                  class="ml-1 rounded px-1.5 py-0.5 text-xs font-medium"
+                  style="background: color-mix(in srgb, var(--accent-amber) 15%, transparent); color: var(--accent-amber);"
+                  :title="t(inv.emailSkipped === 'daily_limit' ? 'team.emailNotSentLimitHint' : 'team.emailNotSentFailedHint')"
+                >{{ t('team.emailNotSent') }}</span>
               </p>
               <p class="text-xs" style="color: var(--text-muted);">{{ t('roles.' + inv.role) }}</p>
             </div>

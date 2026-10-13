@@ -273,6 +273,12 @@
       "collectionGroup": "tasks",
       "fieldPath": "meta",
       "indexes": []
+    },
+    {
+      "collectionGroup": "mailQuota",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
     }
   ]
 }

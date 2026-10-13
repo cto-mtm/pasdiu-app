@@ -495,6 +495,16 @@ test('non-manager cannot create invites; manager can (pending + lowercase email)
   await assertSucceeds(setDoc(doc(ed, 'orgs/o_b/invites/ib1'), inviteB))
   await assertFails(setDoc(doc(ed, 'orgs/o_b/invites/ib2'), { ...inviteB, email: 'Friend@X.test' }))
   await assertFails(setDoc(doc(ed, 'orgs/o_b/invites/ib3'), { ...inviteB, status: 'accepted' }))
+  // invitedBy must be the creator (the invite email's per-sender cap + replyTo trust it).
+  await assertFails(setDoc(doc(ed, 'orgs/o_b/invites/ib4'), { ...inviteB, invitedBy: 'mgr' }))
+  const { invitedBy: _omit, ...noInviter } = inviteB
+  await assertFails(setDoc(doc(ed, 'orgs/o_b/invites/ib5'), noInviter))
+})
+
+test('mailQuota counters are functions-only', async () => {
+  const ed = env.authenticatedContext('ed').firestore()
+  await assertFails(getDoc(doc(ed, 'mailQuota/org-o_b-2026-01-01')))
+  await assertFails(setDoc(doc(ed, 'mailQuota/org-o_b-2026-01-01'), { count: 0 }))
 })
 
 test('manager can revoke an invite but not accept it client-side', async () => {

@@ -188,31 +188,40 @@ returns `{ orgId, healed, before, after }`.
 
 ## Invite emails
 
-Invite emails use the **Trigger Email from Firestore** extension pattern — app
-code never calls a mail API:
+All transactional email goes through **mtmcya-mailer**, the shared MTM mail
+service — read [`docs/mtmcya-mailer.md`](docs/mtmcya-mailer.md) before
+writing any email code. The only client is `sendMail()` in
+`firebase/functions/src/helpers/mail.ts` (one HTTPS POST with the runtime
+service account's Google ID token; no SMTP, no keys, no `mail` collection).
 
 1. A manager creates an invite from the Team page (a rules-gated Firestore
    write that records the inviter's UI locale).
-2. The `onInviteCreated` function renders a localized (en/es) email and queues
-   it as a doc in the `mail` collection (deterministic id
-   `invite-{orgId}-{inviteId}`, so retriggers can't double-send). `APP_URL`
+2. The `onInviteCreated` function renders a localized (en/es) email and sends
+   it with idempotency key `invite-{orgId}-{inviteId}` (retriggers are
+   deduplicated by the mailer), `replyTo` the inviting manager. `APP_URL`
    (functions `.env`) drives the invite link's host.
-3. In production, the [firestore-send-email](https://extensions.dev/extensions/firebase/firestore-send-email)
-   extension watches `mail` and delivers over SMTP. `mail` has **no** rules
-   match block — default deny means clients can never queue email.
+3. Resend (`POST /orgs/:orgId/invites/:inviteId/resend`) sends again under a
+   fresh `…-resend-{timestamp}` key.
+4. **Limits** (`functions/src/helpers/mailLimits.ts`): invites are the one
+   path where users choose the recipient, so each send reserves a slot first
+   — 50 invite emails per workspace and 100 per sender per UTC day, and a
+   10-minute cooldown before an invite can be re-emailed. Over a limit, the
+   trigger skips the email and flags the invite `emailSkipped: 'daily_limit'`
+   (its row shows "Email not sent" — copy the link; a successful resend clears
+   it), and resend answers `429 invite_email_limit` / `resend_cooldown`. A
+   send the mailer refuses or fails restores the previous `lastEmailedAt` (no
+   cooldown for mail that never went out) and flags `emailSkipped:
+   'send_failed'`; its counter slot stays spent. Counters live in the
+   functions-only `mailQuota` collection, cleaned up by a TTL policy on
+   `expireAt` (`firestore.indexes.json`).
 
-**Prod setup**: the extension instance is installed and configured through
-the Firebase console (SMTP connection, collection `mail`, from address; the
-SMTP password lives in the extension's SMTP_PASSWORD secret).
-`firebase/extensions/firestore-send-email.env` is reference documentation
-only — `firebase.json` deliberately has no `extensions` manifest block, so
-deploys never touch the console-managed instance. To bring it under version
-control later, run `firebase ext:export` against the prod project.
+**Prod setup**: `MAILER_URL` in `firebase/functions/.env`. Access is granted
+outside this repo (pasdiu-app is onboarded as `no-reply@pasdiu.com`,
+1000/day); a `403` means onboarding, not code.
 
-**Dev**: no SMTP needed. The trigger runs whenever the functions emulator is
-up, and the queued `mail` docs are simply inspectable in the Emulator Suite UI
-(`http://localhost:4000/firestore`) — the integration tests assert on them the
-same way (`functions/test/mail.test.ts`).
+**Dev**: no mail is ever sent — `sendMail()` skips (and logs) when
+`MAILER_URL` is unset or under the functions emulator. Tests mock `sendMail`
+and assert on its input (`functions/test/mail.test.ts`).
 
 ## Going native
 

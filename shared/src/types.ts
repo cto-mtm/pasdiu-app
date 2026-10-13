@@ -98,6 +98,10 @@ export interface Invite {
   locale?: 'en' | 'es'
   // null = no expiry (invites created before expiry existed stay valid).
   expiresAt: Date | null
+  // Set by functions when the invite's latest email did NOT go out: the daily
+  // invite-email cap was hit (creation email), or the mailer refused/failed.
+  // Cleared by the next successful send (resend).
+  emailSkipped?: 'daily_limit' | 'send_failed'
 }
 
 export type TaskStatus =

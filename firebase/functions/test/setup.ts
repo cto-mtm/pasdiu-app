@@ -19,6 +19,9 @@ for (const key of [
   "STRIPE_PRICE_STUDIO_ANNUAL",
   "STRIPE_PRICE_AGENCY_MONTHLY",
   "STRIPE_PRICE_AGENCY_ANNUAL",
+  // Never reach the real mailer: sendMail() skips without MAILER_URL
+  // (test/sendMail.test.ts sets it per test with google-auth-library mocked).
+  "MAILER_URL",
 ]) {
   delete process.env[key];
 }

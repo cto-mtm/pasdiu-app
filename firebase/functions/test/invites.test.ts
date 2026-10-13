@@ -1,8 +1,10 @@
 // GET /orgs/:orgId/invites/:inviteId (authed), the public .../preview,
 // POST .../accept, and POST .../resend.
 // The invite is addressed to an email; the caller's token email must match.
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { getFirestore } from "firebase-admin/firestore";
+import { sendMail } from "../src/helpers/mail.js";
+import { ORG_DAILY_INVITE_EMAILS } from "../src/helpers/mailLimits.js";
 import {
   clearFirestore,
   makeUserToken,
@@ -17,12 +19,20 @@ import {
 } from "./helpers.js";
 import { PLAN_LIMITS } from "../src/plans.js";
 
+// Never call the real mailer from tests (docs/mtmcya-mailer.md → Testing).
+vi.mock("../src/helpers/mail.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/helpers/mail.js")>()),
+  sendMail: vi.fn(async () => ({ ok: true, mailId: "mail-1", duplicate: false })),
+}));
+const sendMailMock = vi.mocked(sendMail);
+
 const ORG = "org-a";
 
 const IN_AN_HOUR = () => new Date(Date.now() + 60 * 60 * 1000);
 const AN_HOUR_AGO = () => new Date(Date.now() - 60 * 60 * 1000);
 
 beforeEach(async () => {
+  sendMailMock.mockClear();
   await clearFirestore();
   await seedOrg(ORG);
   await seedUsage(ORG, { seats: 1 }); // the owner's seat
@@ -302,7 +312,7 @@ describe("POST /orgs/:orgId/invites/:inviteId/resend", () => {
     expect(res.status).toBe(404);
   });
 
-  it("re-queues the mail doc for a manager (200)", async () => {
+  it("re-sends the invite email under a fresh idempotency key (200)", async () => {
     await seedMember(ORG, "u-mgr3", "pm"); // pm counts as manager
     await seedInvite(ORG, "inv-rs-ok", { email: "rs-ok@test.dev" });
     const token = await makeUserToken({ uid: "u-mgr3", email: "u-mgr3@test.dev" });
@@ -310,8 +320,70 @@ describe("POST /orgs/:orgId/invites/:inviteId/resend", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ queued: true });
 
-    const mail = await getFirestore().doc(`mail/invite-${ORG}-inv-rs-ok`).get();
-    expect(mail.exists).toBe(true);
-    expect(mail.get("to")).toEqual(["rs-ok@test.dev"]);
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    const mail = sendMailMock.mock.calls[0][0];
+    expect(mail.to).toBe("rs-ok@test.dev");
+    expect(mail.kind).toBe("invite");
+    expect(mail.idempotencyKey).toMatch(new RegExp(`^invite-${ORG}-inv-rs-ok-resend-\\d+$`));
+  });
+
+  it("429 resend_cooldown when the invite was just emailed", async () => {
+    await seedMember(ORG, "u-mgr7", "admin");
+    await seedInvite(ORG, "inv-rs-cool", { email: "rs-cool@test.dev", lastEmailedAt: new Date() });
+    const token = await makeUserToken({ uid: "u-mgr7", email: "u-mgr7@test.dev" });
+    const res = await post(`/orgs/${ORG}/invites/inv-rs-cool/resend`, token);
+    expect(res.status).toBe(429);
+    expect(res.body.error).toBe("resend_cooldown");
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it("429 invite_email_limit when the org's daily cap is spent", async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    await getFirestore().doc(`mailQuota/org-${ORG}-${day}`).set({ count: ORG_DAILY_INVITE_EMAILS });
+    await seedMember(ORG, "u-mgr8", "admin");
+    await seedInvite(ORG, "inv-rs-cap", { email: "rs-cap@test.dev" });
+    const token = await makeUserToken({ uid: "u-mgr8", email: "u-mgr8@test.dev" });
+    const res = await post(`/orgs/${ORG}/invites/inv-rs-cap/resend`, token);
+    expect(res.status).toBe(429);
+    expect(res.body.error).toBe("invite_email_limit");
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it("503s when the mailer refuses the resend", async () => {
+    sendMailMock.mockResolvedValueOnce({ ok: false, status: 429, error: "quota_exceeded" });
+    await seedMember(ORG, "u-mgr4", "admin");
+    await seedInvite(ORG, "inv-rs-quota", { email: "rs-quota@test.dev" });
+    const token = await makeUserToken({ uid: "u-mgr4", email: "u-mgr4@test.dev" });
+    const res = await post(`/orgs/${ORG}/invites/inv-rs-quota/resend`, token);
+    expect(res.status).toBe(503);
+
+    // Nothing went out, so an immediate retry must not hit resend_cooldown.
+    const retry = await post(`/orgs/${ORG}/invites/inv-rs-quota/resend`, token);
+    expect(retry.status).toBe(200);
+  });
+
+  it("is a 200 no-op when the mailer is unconfigured (emulator/dev)", async () => {
+    sendMailMock.mockResolvedValueOnce({ ok: false, status: 0, error: "mailer_not_configured" });
+    await seedMember(ORG, "u-mgr5", "admin");
+    await seedInvite(ORG, "inv-rs-dev", { email: "rs-dev@test.dev" });
+    const token = await makeUserToken({ uid: "u-mgr5", email: "u-mgr5@test.dev" });
+    const res = await post(`/orgs/${ORG}/invites/inv-rs-dev/resend`, token);
+    expect(res.status).toBe(200);
+  });
+
+  it("503s when deployed with the mailer unconfigured (no silent success)", async () => {
+    sendMailMock.mockResolvedValueOnce({ ok: false, status: 0, error: "mailer_not_configured" });
+    await seedMember(ORG, "u-mgr6", "admin");
+    await seedInvite(ORG, "inv-rs-prod", { email: "rs-prod@test.dev" });
+    const token = await makeUserToken({ uid: "u-mgr6", email: "u-mgr6@test.dev" });
+    process.env.K_SERVICE = "api";
+    process.env.APP_URL = "https://app.example.com"; // else the APP_URL guard skips first
+    try {
+      const res = await post(`/orgs/${ORG}/invites/inv-rs-prod/resend`, token);
+      expect(res.status).toBe(503);
+    } finally {
+      delete process.env.K_SERVICE;
+      delete process.env.APP_URL;
+    }
   });
 });

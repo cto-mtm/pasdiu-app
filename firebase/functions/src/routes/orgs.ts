@@ -13,6 +13,7 @@ import {
 } from "../helpers/apiErrors.js";
 import { reconcileOrg } from "../helpers/reconcile.js";
 import { sendInviteEmailFor } from "../helpers/inviteMail.js";
+import { isLocalMailSkip } from "../helpers/mail.js";
 import { PLAN_LIMITS } from "../plans.js";
 import { DEFAULT_PIPELINE_STAGES } from "@pasdiu/shared";
 
@@ -327,9 +328,12 @@ orgsRouter.get(
   })
 );
 
-// POST /orgs/:orgId/invites/:inviteId/resend — managers re-queue the invite
-// email. queueMail's non-merge set on the deterministic mail id wipes the
-// extension's `delivery` state, which makes firestore-send-email redeliver.
+// POST /orgs/:orgId/invites/:inviteId/resend — managers re-send the invite
+// email. Each resend is its own mail event with a fresh idempotency key (the
+// original key would come back from the mailer as a duplicate, sending nothing).
+// Here the email IS the action, so a mailer refusal surfaces as 503; with the
+// mailer unconfigured locally (emulator/tests) it's a logged no-op, as before.
+// Deployed (K_SERVICE), an unconfigured mailer is a real outage → 503 too.
 orgsRouter.post(
   "/:orgId/invites/:inviteId/resend",
   asyncHandler(async (req, res) => {
@@ -342,9 +346,20 @@ orgsRouter.post(
     if (!invite || invite.status !== "pending" || inviteExpired(invite)) {
       throw new ApiError(404, "Invite not found");
     }
-    const queued = await sendInviteEmailFor(db, orgId, inviteId, invite);
-    // Only unqueued path left after the checks above: prod without APP_URL.
-    if (!queued) throw new ApiError(503, "mail_unavailable");
+    const outcome = await sendInviteEmailFor(db, orgId, inviteId, invite, {
+      resend: { by: user.uid, at: Date.now() },
+    });
+    if ("skipped" in outcome) {
+      // Limits (helpers/mailLimits.ts) → 429 with a code the app translates.
+      if (outcome.skipped === "cooldown") throw new ApiError(429, "resend_cooldown");
+      if (outcome.skipped === "daily_limit") throw new ApiError(429, "invite_email_limit");
+      // The only other skip left after the checks above: prod without APP_URL.
+      throw new ApiError(503, "mail_unavailable");
+    }
+    const result = outcome.sent;
+    if (!result.ok && !isLocalMailSkip(result)) {
+      throw new ApiError(503, "mail_unavailable");
+    }
     res.json({ queued: true });
   })
 );

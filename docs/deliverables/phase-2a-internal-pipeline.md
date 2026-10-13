@@ -229,15 +229,17 @@ infrastructure.
 
 Add email only if the in-app queue proves insufficient in practice. When that
 happens, the infrastructure is ready: `firebase/functions/src/helpers/mail.ts`
-exposes `queueMail(db, id, {to, subject, html, text})`, writing to `mail/{id}`
-for the firestore-send-email extension, with **deterministic ids so a
-retriggered function overwrites instead of double-sending**. `onInviteCreated`
-is a working example of the trigger→queueMail pattern and
-`email/inviteEmail.ts` shows the template shape including locale handling. Use
-an id like `stage-{deliverableId}-{stageId}` so retries are safe.
+exposes `sendMail({to, subject, text, html, kind, idempotencyKey, replyTo})`,
+the mtmcya-mailer client (read `docs/mtmcya-mailer.md` first), with
+**idempotency keys derived from the business event so a retriggered function
+is deduplicated instead of double-sending**. `onInviteCreated` →
+`helpers/inviteMail.ts` is a working example of the trigger→sendMail pattern
+and `email/inviteEmail.ts` shows the template shape including locale handling.
+Use a key like `stage-{deliverableId}-{stageId}` so retries are safe. A stage
+reminder is optional mail — give it an `unsubscribeTopic`.
 
-Note that `mail/` has no rules match block, so it is functions-only by default
-deny. That is deliberate anti-spam. Do not add a match block.
+Email only ever leaves from functions; there is no outbox collection a
+client could write to. Keep it that way — never add one.
 
 ## 6. Fix the existing read patterns
 

@@ -112,15 +112,14 @@ Deny paths get tests, not just happy paths — that's where the risk lives.
   one-shot commands above pass `--only firestore` deliberately. With the full
   emulator suite up (`npm run emulators`, i.e. what you have while developing)
   the functions emulator registers `onInviteCreated`, so `seedInvite()` writes
-  a document that trigger is watching — and it queues
-  `mail/invite-{orgId}-{inviteId}` behind the test's back. That is the same doc
-  `test/mail.test.ts` drives `sendInviteEmailFor` to write directly, so its
-  "must NOT queue" assertion (the deployed-prod-without-`APP_URL` case) races
-  the trigger and fails intermittently. Note that no email delivery is involved
-  either way: these tests only ever assert on the queued `mail/` doc's shape,
-  which is the whole firestore-send-email contract that is testable offline.
-  Any future test asserting a document does NOT exist is exposed the same way
-  when a trigger writes it.
+  a document that trigger is watching and it runs behind the test's back. (It
+  can't send mail — `sendMail()` skips under the emulator — but any trigger
+  that writes documents races tests asserting those documents do NOT exist.)
+- **Email is mocked, never sent.** Tests `vi.mock` `src/helpers/mail.js` and
+  assert on `sendMail`'s input (recipient, `kind`, `idempotencyKey`,
+  `replyTo`) — see `test/mail.test.ts`. `test/sendMail.test.ts` covers the
+  mailer client itself with `google-auth-library` mocked. `test/setup.ts`
+  wipes `MAILER_URL` so nothing can reach the real mailer.
 - **`req.rawBody`** is provided by the firebase-functions runtime, not by
   Express. The test harness in `helpers.ts` reproduces it (buffer raw bytes,
   pre-parse JSON, mark the body consumed) so Stripe signature verification

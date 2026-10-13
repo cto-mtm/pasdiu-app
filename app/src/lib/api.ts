@@ -102,8 +102,19 @@ export function fetchInvitePreviewApi(orgId: string, inviteId: string): Promise<
   return apiFetch<InvitePreview>(`/orgs/${orgId}/invites/${inviteId}/preview`)
 }
 
-export function resendInviteApi(orgId: string, inviteId: string): Promise<ApiResult<{ queued: true }>> {
-  return apiFetch<{ queued: true }>(`/orgs/${orgId}/invites/${inviteId}/resend`, { method: 'POST' })
+// Invite-email limits (functions helpers/mailLimits.ts) come back as 429s
+// with these codes; everything else keeps apiFetch's generic message.
+const RESEND_ERROR_KEYS: Record<string, string> = {
+  resend_cooldown: 'team.resendCooldown',
+  invite_email_limit: 'team.inviteEmailLimit',
+}
+
+export async function resendInviteApi(orgId: string, inviteId: string): Promise<ApiResult<{ queued: true }>> {
+  const res = await apiFetch<{ queued: true }>(`/orgs/${orgId}/invites/${inviteId}/resend`, { method: 'POST' })
+  if (!res.ok && res.error.code && RESEND_ERROR_KEYS[res.error.code]) {
+    return { ok: false, error: { key: RESEND_ERROR_KEYS[res.error.code], code: res.error.code } }
+  }
+  return res
 }
 
 export function acceptInviteApi(orgId: string, inviteId: string): Promise<ApiResult<{ orgId: string }>> {
