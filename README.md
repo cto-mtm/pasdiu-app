@@ -52,6 +52,14 @@ Invites work in *Pasdiu Studio* (seeded on the paid **Studio** plan, so it has
 seat room); *Northlight Post* is deliberately at its Free-plan seat limit to
 demo the seat gate + upsell.
 
+The default seed is the `aurora-studio` **demo profile**. Three more profiles
+model other kinds of studio — `wedding-films`, `podcast-network`, and
+`social-agency` — each a self-contained workspace with its own crew, clients,
+pipeline, packages and history. Seed one with `npm run seed -- --profile
+<name>`, or `--all` to seed every profile at once. See
+[`docs/demo-profiles.md`](docs/demo-profiles.md) for the profiles, the manifest
+each returns, and how to call `seedDemoProfile()` from outside the repo.
+
 The login screen has one-click buttons for each. The Settings page runs the
 Cloud Function `/health` check to prove the app→function path.
 
