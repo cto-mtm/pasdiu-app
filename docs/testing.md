@@ -14,8 +14,7 @@ What they guard: direct client access to Firestore (`firebase/firestore.rules`)
 - Run (one-shot, boots its own emulator):
 
 ```bash
-cd firebase
-firebase emulators:exec --only firestore --project demo-app "npm test"
+cd firebase && npm run test:rules
 ```
 
 ## Layer 2 — Cloud Functions API integration tests
@@ -64,6 +63,10 @@ cd firebase && npm run test:integration
 
 If the emulators aren't running, the suite fails fast with a single clear
 "emulator not reachable" error — never a wall of connection-refused failures.
+
+### Running alongside another repo's emulators
+
+The one-shot runners (`test:integration` / `test:integration:exec`, `test:rules`) start the emulators with `TEMP`/`TMP` pointed at `<repo>/.tmp/emulators` (`scripts/lib/private-tmp.mjs`, gitignored). The Storage emulator keeps its blobs in `<os tmpdir>/firebase/storage/blobs` and wipes that directory on every boot, so every emulator run on one machine shares it even across projects: another repo's `emulators:exec` starting mid-run deletes the blobs and crashes the running Storage emulator (`ENOENT … storage/blobs/…`, then every later test failing). Pasdiu's set has no Storage emulator today, so this is a shared-family convention (dirumed and teremu run the same way) that keeps the gate safe if one is ever added. A dev `npm run emulators` still uses the shared system temp dir.
 
 ### Typecheck gates the tests
 

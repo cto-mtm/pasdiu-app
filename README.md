@@ -261,9 +261,7 @@ have resource-independent reads.
 Test them the documented way — `@firebase/rules-unit-testing` against the emulator:
 
 ```bash
-cd firebase
-npm i -D @firebase/rules-unit-testing firebase
-firebase emulators:exec --only firestore --project demo-app "npm test"
+cd firebase && npm run test:rules
 ```
 
 Note on deletes: Firestore has no cascade — deleting a document does not delete

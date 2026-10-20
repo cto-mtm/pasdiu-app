@@ -34,3 +34,6 @@ deploys/LEDGER.md
 # Remove these two lines once you start customizing native code and want it in git.
 app/ios/
 app/android/
+
+# Repo-private temp dir for the Firebase emulators (scripts/lib/private-tmp.mjs)
+.tmp/
