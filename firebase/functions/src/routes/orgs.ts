@@ -35,6 +35,15 @@ function maskEmail(email: string): string {
   return `${email[0]}•••${email.slice(at)}`;
 }
 
+/** Attribution slugs: a campaign id, a partner code, `instagram:bio`…
+ * Lower-case, short, no spaces; anything else is dropped, never a 400. */
+const SIGNUP_SOURCE_RE = /^[a-z0-9][a-z0-9:._-]{0,63}$/;
+function signupSourceOf(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const slug = raw.trim().toLowerCase();
+  return SIGNUP_SOURCE_RE.test(slug) ? slug : undefined;
+}
+
 // GET /orgs/:orgId/invites/:inviteId/preview — the ONLY unauthenticated route
 // on this router (registered before requireAuth). The signed-out invite page
 // uses it to show which workspace/role the link is for and a MASKED hint of
@@ -183,6 +192,10 @@ orgsRouter.post(
     if (!name || name.length > 60) {
       throw new ApiError(400, "name must be a non-empty string of at most 60 characters");
     }
+    // Attribution slug the client captured from `?src=` on its first landing
+    // (a campaign id, a partner code). Written once, only ever counted
+    // (mtmcya-dashboard metrics-plan.md §6); anything malformed is dropped.
+    const signupSource = signupSourceOf(req.body?.signupSource);
 
     const db = getFirestore();
     const orgRef = db.collection("orgs").doc();
@@ -194,6 +207,7 @@ orgsRouter.post(
       name,
       createdAt: FieldValue.serverTimestamp(),
       ownerUid: user.uid,
+      ...(signupSource ? { signupSource } : {}),
       plan: "free",
       seatLimit: PLAN_LIMITS.free.seatLimit,
       clientLimit: PLAN_LIMITS.free.clientLimit,

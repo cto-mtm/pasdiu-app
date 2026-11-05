@@ -16,11 +16,11 @@
     "indexes": "firestore.indexes.json"
   },
   "emulators": {
-    "auth": { "port": 9099 },
-    "functions": { "port": 5001 },
-    "firestore": { "port": 8080 },
-    "hosting": { "port": 5000 },
-    "ui": { "enabled": true, "port": 4000 },
+    "auth": { "port": 9499 },
+    "functions": { "port": 5201 },
+    "firestore": { "port": 8280 },
+    "hosting": { "port": 5200 },
+    "ui": { "enabled": true, "port": 4200 },
     "singleProjectMode": true
   }
 }

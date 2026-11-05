@@ -7,6 +7,7 @@
 //           setting VITE_API_URL in app/.env.production; this constant is only
 //           the last-resort fallback so a stray prod build still reaches a real API.
 import { auth } from './firebase'
+import { clearSignupSource, getSignupSource } from './signupSource'
 import type { BillingConfig, BillingInterval, Plan, Role } from './types'
 
 const DEV_FALLBACK = 'http://127.0.0.1:5001/demo-app/us-east5/api'
@@ -83,8 +84,15 @@ export interface InvitePreview {
   emailHint: string
 }
 
-export function createOrgApi(name: string): Promise<ApiResult<{ orgId: string }>> {
-  return apiFetch<{ orgId: string }>('/orgs', { method: 'POST', body: JSON.stringify({ name }) })
+export async function createOrgApi(name: string): Promise<ApiResult<{ orgId: string }>> {
+  // The first workspace carries where the signup came from (`?src=`), once.
+  const signupSource = getSignupSource()
+  const res = await apiFetch<{ orgId: string }>('/orgs', {
+    method: 'POST',
+    body: JSON.stringify({ name, ...(signupSource ? { signupSource } : {}) }),
+  })
+  if (res.ok && signupSource) clearSignupSource()
+  return res
 }
 
 export function renameOrgApi(orgId: string, name: string): Promise<ApiResult<{ orgId: string; name: string }>> {

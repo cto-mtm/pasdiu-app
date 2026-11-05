@@ -38,6 +38,19 @@ describe("POST /orgs", () => {
     expect(res.status).toBe(400);
   });
 
+  it("stamps a valid signupSource on the org, lower-cased, and drops a malformed one", async () => {
+    const db = getFirestore();
+    const token = await makeUserToken({ uid: "u-orgs-src", email: "orgs-src@test.dev" });
+
+    const tagged = await post("/orgs", token, { name: "Tagged Studio", signupSource: " LinkedIn:Q4-2026 " });
+    expect(tagged.status).toBe(201);
+    expect((await db.doc(`orgs/${tagged.body.orgId}`).get()).get("signupSource")).toBe("linkedin:q4-2026");
+
+    const junk = await post("/orgs", token, { name: "Untagged Studio", signupSource: "<script>x</script>" });
+    expect(junk.status).toBe(201);
+    expect((await db.doc(`orgs/${junk.body.orgId}`).get()).get("signupSource")).toBeUndefined();
+  });
+
   it("creates org + admin membership + identity doc + usage counters (201)", async () => {
     const token = await makeUserToken({
       uid: "u-orgs-owner",
