@@ -15,9 +15,11 @@ const firebaseConfig = {
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? 'demo-app.firebaseapp.com',
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID ?? 'demo-app',
   appId: import.meta.env.VITE_FIREBASE_APP_ID ?? 'demo-app-id',
+  // GA4 web stream, read by lib/analytics.ts. Unset in dev → GA stays off.
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 }
 
-const firebaseApp = initializeApp(firebaseConfig)
+export const firebaseApp = initializeApp(firebaseConfig)
 export const auth = getAuth(firebaseApp)
 // Persistent local cache (IndexedDB): query results and listener sync tokens
 // survive reloads and Capacitor app relaunches, so the store's onSnapshot
