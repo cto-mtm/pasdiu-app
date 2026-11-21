@@ -139,12 +139,17 @@ service cloud.firestore {
     // mtmcya-mailer from functions only (src/helpers/mail.ts), so clients
     // have no path to send email at all. mailQuota/{id} (invite-email daily
     // counters, helpers/mailLimits.ts) likewise has no match block.
+    // payments/{invoiceId} (the record of collected payments and their
+    // refunds, written by the Stripe webhook — functions partners/payments.ts)
+    // has no match block either: functions-only.
 
     // Orgs: readable by members. Managers may rename and edit the workflow
     // pipeline; everything else on the org doc (ownerUid + the billing block:
     // plan, limits, subscriptionStatus, stripeCustomerId/stripeSubscriptionId/
-    // currentPeriodEnd, deliverableLimit) is written ONLY via the Admin SDK
-    // (functions/seed) — updates may touch nothing but name and pipeline.
+    // currentPeriodEnd/billingInterval, deliverableLimit — and, on a workspace
+    // a partner brought in, the `attribution` and `partner` blocks) is written
+    // ONLY via the Admin SDK (functions/seed) — updates may touch nothing but
+    // name and pipeline.
     match /orgs/{orgId} {
       allow read: if isMemberOf(orgId);
       allow update: if isManagerOf(orgId)
@@ -212,8 +217,11 @@ service cloud.firestore {
         allow read: if isManagerOf(orgId);
         // invitedBy is pinned to the creator: the invite email's per-sender
         // daily cap and replyTo (functions helpers/inviteMail.ts) trust it.
+        // `owner` marks an OWNER invite (accepting it takes the workspace):
+        // only the partner API writes those, with the Admin SDK.
         allow create: if isManagerOf(orgId)
           && request.resource.data.invitedBy == request.auth.uid
+          && !('owner' in request.resource.data)
           && request.resource.data.status == 'pending'
           && validRole(request.resource.data.role)
           && request.resource.data.email == request.resource.data.email.lower()

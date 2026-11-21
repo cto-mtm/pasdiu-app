@@ -74,6 +74,8 @@ export interface InviteInfo {
   orgName: string
   role: Role
   email: string
+  /** Owner invite: the workspace was opened for this person, who becomes its owner on accepting. */
+  owner?: boolean
 }
 
 // Public (unauthenticated) invite preview — the email comes back MASKED
@@ -82,6 +84,7 @@ export interface InvitePreview {
   orgName: string
   role: Role
   emailHint: string
+  owner?: boolean
 }
 
 export async function createOrgApi(name: string): Promise<ApiResult<{ orgId: string }>> {

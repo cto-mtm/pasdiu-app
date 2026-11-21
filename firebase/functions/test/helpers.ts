@@ -12,6 +12,7 @@ import type { Request } from "express";
 import request from "supertest";
 import Stripe from "stripe";
 import { app } from "../src/api.js";
+import { createPartnerApp } from "../src/partners/routes.js";
 import { PLAN_LIMITS } from "../src/plans.js";
 
 export const PROJECT = process.env.GCLOUD_PROJECT ?? "demo-app";
@@ -63,6 +64,8 @@ export function authH(token: string): Record<string, string> {
 export const get = (path: string, token: string) => request(harness).get(path).set(authH(token));
 export const post = (path: string, token: string, body?: unknown) =>
   request(harness).post(path).set(authH(token)).send((body ?? {}) as object);
+export const patch = (path: string, token: string, body?: unknown) =>
+  request(harness).patch(path).set(authH(token)).send((body ?? {}) as object);
 export const del = (path: string, token: string) => request(harness).delete(path).set(authH(token));
 
 // Unauthenticated variants for the 401 leg of the coverage matrix.
@@ -77,6 +80,20 @@ export const postWebhook = (payload: string, signature?: string) => {
   if (signature !== undefined) void req.set("stripe-signature", signature);
   return req.send(payload);
 };
+
+// ── Partner API client (the `partnerApi` function's own express app) ───────
+//
+// Built the way the function builds it. Under the emulators there is no IAM
+// and no Google to mint a token, so the caller check is skipped — exactly as
+// in the Functions emulator. The deny paths (401/403/503) build their own app
+// with the check forced on and a fake token verifier: test/partners-auth.test.ts.
+const partnerApp = createPartnerApp();
+export const partnerGet = (path: string) => request(partnerApp).get(`/partner${path}`);
+export const partnerPost = (path: string, body?: unknown) =>
+  request(partnerApp).post(`/partner${path}`).send((body ?? {}) as object);
+/** POST an exact raw payload as JSON (malformed-body leg). */
+export const partnerPostRaw = (path: string, payload: string) =>
+  request(partnerApp).post(`/partner${path}`).type("application/json").send(payload);
 
 // ── Real token minting via the Auth emulator ────────────────────────────────
 
@@ -237,6 +254,50 @@ export async function seedClient(orgId: string, id: string, over: Doc = {}): Pro
         orgId,
         name: `Client ${id}`,
         meta: [],
+        ...over,
+      })
+    );
+}
+
+/** Top-level project doc stamped with its orgId (shape mirrors seed.mjs). */
+export async function seedProject(orgId: string, id: string, over: Doc = {}): Promise<void> {
+  await getFirestore()
+    .doc(`projects/${id}`)
+    .set(
+      withoutUndefined({
+        orgId,
+        clientId: "c-test",
+        name: `Project ${id}`,
+        defaultView: "kanban",
+        brief: { brandGuidelinesUrl: "", sopUrl: "", links: [], fields: [] },
+        meta: [],
+        ...over,
+      })
+    );
+}
+
+/**
+ * A collected payment (shape mirrors partners/payments.ts paymentCollected —
+ * the Stripe webhook's record of a paid invoice). Attributed by default, i.e.
+ * reported by the partner payments feed.
+ */
+export async function seedPayment(id: string, over: Doc = {}): Promise<void> {
+  await getFirestore()
+    .doc(`payments/${id}`)
+    .set(
+      withoutUndefined({
+        orgId: "org-test",
+        plan: "studio",
+        interval: "month",
+        amountCents: 4900,
+        feeCents: 0,
+        currency: "USD",
+        rail: "card",
+        paidAt: new Date(),
+        periodEnd: new Date(Date.now() + 30 * 86400000),
+        refunds: [],
+        attributed: true,
+        updatedAt: new Date(),
         ...over,
       })
     );

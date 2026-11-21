@@ -6,6 +6,7 @@
 - `app/` — Vue 3 + Vite web app, wrapped by Capacitor for iOS/Android
 - `firebase/` — Firebase Hosting config + Cloud Functions API (`firebase/functions`) + emulator scripts
 - `docs/` — Internal documentation (read `docs/animations.md` before touching any animation, `docs/i18n.md` before touching any user-facing string, `docs/testing.md` before adding any API route or Firestore rule, `docs/mtmcya-mailer.md` before writing any code that sends email — all mail goes through `sendMail()` in `firebase/functions/src/helpers/mail.ts`)
+- `firebase/functions/src/partners/` — The partner API: a second, private Cloud Function (`partnerApi`) the MTM partner hub calls server to server. Read `docs/partner-api.md` before touching it, org creation, owner invites, checkout sessions or the Stripe webhook. The rest of the code imports from the module only through `partners/hooks.ts`; its wire shapes are a copy of the hub's contract.
 - `docs/deliverables/` — Plan of record for the deliverables & production-pipeline initiative. Read `docs/deliverables/README.md` before working on deliverables, workflow stages, packages, recording sessions, or the client portal — it documents three verified constraints that invalidate the obvious approaches.
 
 ## Development

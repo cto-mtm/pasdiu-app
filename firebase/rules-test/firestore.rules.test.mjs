@@ -507,6 +507,28 @@ test('mailQuota counters are functions-only', async () => {
   await assertFails(setDoc(doc(ed, 'mailQuota/org-o_b-2026-01-01'), { count: 0 }))
 })
 
+test('payments (the collected-payment record) are functions-only', async () => {
+  const ed = env.authenticatedContext('ed').firestore()
+  await assertFails(getDoc(doc(ed, 'payments/in_test')))
+  await assertFails(setDoc(doc(ed, 'payments/in_test'), { orgId: 'o_b', amountCents: 1 }))
+  await assertFails(getDocs(query(collectionGroup(ed, 'payments'), where('orgId', '==', 'o_b'))))
+})
+
+test('owner invites are functions-only: a manager cannot create one', async () => {
+  // ed is the admin of o_b (unlimited seats), so only the `owner` flag can deny this.
+  const ed = env.authenticatedContext('ed').firestore()
+  const invite = { email: 'owner@x.test', role: 'admin', status: 'pending', createdAt: new Date(), invitedBy: 'ed' }
+  await assertFails(setDoc(doc(ed, 'orgs/o_b/invites/ib_owner'), { ...invite, owner: true }))
+  await assertFails(setDoc(doc(ed, 'orgs/o_b/invites/ib_owner'), { ...invite, owner: false }))
+  await assertSucceeds(setDoc(doc(ed, 'orgs/o_b/invites/ib_owner'), invite))
+})
+
+test('the partner blocks on an org doc are not client-writable', async () => {
+  const ed = env.authenticatedContext('ed').firestore()
+  await assertFails(updateDoc(doc(ed, 'orgs/o_b'), { 'partner.plan': 'agency' }))
+  await assertFails(updateDoc(doc(ed, 'orgs/o_b'), { attribution: { source: 'rep', partnerId: 'p1' } }))
+})
+
 test('manager can revoke an invite but not accept it client-side', async () => {
   const mgr = env.authenticatedContext('mgr').firestore()
   await assertFails(updateDoc(doc(mgr, 'orgs/o_a/invites/i1'), { status: 'accepted' }))

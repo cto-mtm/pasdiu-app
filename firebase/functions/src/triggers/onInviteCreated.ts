@@ -2,6 +2,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { sendInviteEmailFor } from "../helpers/inviteMail.js";
+import { activationSignal } from "../partners/hooks.js";
 
 // NOTE: this function needs no secrets — mtmcya-mailer authenticates it by the
 // runtime service account's Google ID token (MAILER_URL in functions/.env; see
@@ -32,6 +33,13 @@ export const onInviteCreated = onDocumentCreated(
       // Only Firestore reads can throw here (sendMail never does); the invite
       // itself already exists, so there is nothing to fail — log and move on.
       logger.error("invite email failed with exception", { orgId, inviteId, error: String(err) });
+    }
+    // Inviting someone is one of the three steps of a workspace's activation
+    // moment (see triggers/onActivationSignal.ts for the other two).
+    try {
+      await activationSignal(orgId);
+    } catch (err) {
+      logger.error("activation signal failed", { orgId, source: "invite", error: String(err) });
     }
   }
 );

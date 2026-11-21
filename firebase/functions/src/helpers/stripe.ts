@@ -4,6 +4,7 @@ import { PAID_PLANS } from "../plans.js";
 import type { PaidPlanId } from "../plans.js";
 
 export type BillingInterval = "month" | "year";
+export const BILLING_INTERVALS: readonly BillingInterval[] = ["month", "year"];
 
 const PRICE_ENV_KEYS: Record<PaidPlanId, Record<BillingInterval, string>> = {
   studio: { month: "STRIPE_PRICE_STUDIO_MONTHLY", year: "STRIPE_PRICE_STUDIO_ANNUAL" },

@@ -10,7 +10,9 @@ setGlobalOptions({ region: "us-east5" });
 if (getApps().length === 0) initializeApp();
 
 export { api } from "./api.js";
+export { partnerApi } from "./partners/index.js";
 export { reconcileUsage } from "./triggers/reconcileUsage.js";
 export { onInviteCreated } from "./triggers/onInviteCreated.js";
 export { onTaskWrite } from "./triggers/onTaskWrite.js";
 export { onVersionWrite } from "./triggers/onVersionWrite.js";
+export { onClientCreated, onProjectCreated } from "./triggers/onActivationSignal.js";

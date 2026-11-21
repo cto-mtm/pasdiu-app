@@ -14,8 +14,8 @@ import {
 import { reconcileOrg } from "../helpers/reconcile.js";
 import { sendInviteEmailFor } from "../helpers/inviteMail.js";
 import { isLocalMailSkip } from "../helpers/mail.js";
-import { PLAN_LIMITS } from "../plans.js";
-import { DEFAULT_PIPELINE_STAGES } from "@pasdiu/shared";
+import { createOrg } from "../helpers/orgCreate.js";
+import { linkSignupFields, ownerAccepted, renamed } from "../partners/hooks.js";
 
 export const orgsRouter = express.Router();
 
@@ -26,6 +26,15 @@ export const orgsRouter = express.Router();
 function inviteExpired(invite: FirebaseFirestore.DocumentData): boolean {
   const expiresAt = invite.expiresAt as { toMillis?: () => number } | undefined;
   return typeof expiresAt?.toMillis === "function" && expiresAt.toMillis() < Date.now();
+}
+
+/**
+ * An owner invite: written by the partner API (never by a client — rules pin
+ * `invitedBy` to the creating manager) for a workspace opened on someone's
+ * behalf. Accepting it makes the invitee the workspace owner.
+ */
+function isOwnerInvite(invite: FirebaseFirestore.DocumentData): boolean {
+  return invite.owner === true;
 }
 
 /** Mask an email for the public invite preview: "l•••@acme.com". */
@@ -70,6 +79,7 @@ orgsRouter.get(
       orgName: orgSnap.get("name"),
       role: invite.role,
       emailHint: maskEmail(invite.email),
+      ...(isOwnerInvite(invite) ? { owner: true } : {}),
     });
   })
 );
@@ -197,63 +207,16 @@ orgsRouter.post(
     // (mtmcya-dashboard metrics-plan.md §6); anything malformed is dropped.
     const signupSource = signupSourceOf(req.body?.signupSource);
 
-    const db = getFirestore();
-    const orgRef = db.collection("orgs").doc();
-    const displayName = displayNameOf(user);
     const email = emailOf(user);
-
-    const batch = db.batch();
-    batch.set(orgRef, {
+    const orgRef = await createOrg(getFirestore(), {
       name,
-      createdAt: FieldValue.serverTimestamp(),
-      ownerUid: user.uid,
-      ...(signupSource ? { signupSource } : {}),
-      plan: "free",
-      seatLimit: PLAN_LIMITS.free.seatLimit,
-      clientLimit: PLAN_LIMITS.free.clientLimit,
-      taskLimit: PLAN_LIMITS.free.taskLimit,
-      deliverableLimit: PLAN_LIMITS.free.deliverableLimit,
-      subscriptionStatus: "none",
-      // Copied onto the org, which then owns it outright — see the note on
-      // DEFAULT_PIPELINE_STAGES about why this is a seed, not a fallback.
-      pipeline: { stages: [...DEFAULT_PIPELINE_STAGES] },
+      owner: { uid: user.uid, displayName: displayNameOf(user), email },
+      fields: {
+        ...(signupSource ? { signupSource } : {}),
+        // A `p-<code>` source is a partner's link: reported to the partner hub.
+        ...linkSignupFields(signupSource, email),
+      },
     });
-    batch.set(
-      db.doc(`users/${user.uid}`),
-      { displayName, email, createdAt: FieldValue.serverTimestamp() },
-      { merge: true }
-    );
-    batch.set(orgRef.collection("members").doc(user.uid), {
-      uid: user.uid,
-      orgId: orgRef.id,
-      orgName: name,
-      displayName,
-      email,
-      role: "admin",
-      joinedAt: FieldValue.serverTimestamp(),
-    });
-    batch.set(orgRef.collection("usage").doc("current"), {
-      seats: 1,
-      activeClients: 0,
-      activeTasks: 0,
-      activeDeliverables: 0,
-    });
-    await batch.commit();
-
-    // Seed default deliverable types for the new org.
-    const typesBatch = db.batch();
-    const defaultTypes = [
-      { name: "Long-form", weight: 15, order: 0 },
-      { name: "Short", weight: 3, order: 1 },
-      { name: "Clip", weight: 1, order: 2 },
-    ];
-    for (const dt of defaultTypes) {
-      typesBatch.set(db.collection("deliverableTypes").doc(), {
-        orgId: orgRef.id,
-        ...dt,
-      });
-    }
-    await typesBatch.commit();
 
     res.status(201).json({ orgId: orgRef.id });
   })
@@ -305,6 +268,7 @@ orgsRouter.patch(
       name,
       renamedAt: FieldValue.serverTimestamp(),
       renamedBy: user.uid,
+      ...renamed(orgSnap),
     });
     for (const m of (chunks[0] ?? [])) firstBatch.update(m.ref, { orgName: name });
     await firstBatch.commit();
@@ -338,7 +302,12 @@ orgsRouter.get(
     ) {
       throw new ApiError(404, "Invite not found");
     }
-    res.json({ orgName: orgSnap.get("name"), role: invite.role, email: invite.email });
+    res.json({
+      orgName: orgSnap.get("name"),
+      role: invite.role,
+      email: invite.email,
+      ...(isOwnerInvite(invite) ? { owner: true } : {}),
+    });
   })
 );
 
@@ -432,6 +401,10 @@ orgsRouter.post(
       tx.set(memberRef, member);
       if (takesSeat) tx.update(usageRef, { seats: FieldValue.increment(1) });
       tx.update(inviteRef, { status: "accepted" });
+      // The owner invite of a workspace nobody owns yet: the invitee takes it.
+      if (isOwnerInvite(invite) && !orgSnap.get("ownerUid")) {
+        tx.update(orgRef, { ownerUid: user.uid, ...ownerAccepted(orgSnap) });
+      }
     });
 
     res.json({ orgId });

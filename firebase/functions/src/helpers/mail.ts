@@ -40,6 +40,14 @@ function mailerUrl(): string {
   return process.env.MAILER_URL ?? "";
 }
 
+/**
+ * Running on Cloud Run. K_SERVICE alone does not say so: the functions emulator
+ * sets it too, so the emulator's own marker has to be ruled out.
+ */
+function deployed(): boolean {
+  return Boolean(process.env.K_SERVICE) && process.env.FUNCTIONS_EMULATOR !== "true";
+}
+
 let auth: GoogleAuth | undefined;
 function googleAuth(): GoogleAuth {
   return (auth ??= new GoogleAuth());
@@ -51,7 +59,7 @@ function googleAuth(): GoogleAuth {
  * mailer IS a failure.
  */
 export function isLocalMailSkip(result: SendMailResult): boolean {
-  return !process.env.K_SERVICE && !result.ok && result.error === "mailer_not_configured";
+  return !deployed() && !result.ok && result.error === "mailer_not_configured";
 }
 
 /**
@@ -63,7 +71,7 @@ export async function sendMail(input: SendMailInput): Promise<SendMailResult> {
   if (!url) {
     // Local dev / emulator / tests: don't send real mail. Deployed (K_SERVICE
     // is Cloud Run's marker) it means functions/.env lost MAILER_URL — loud.
-    if (process.env.K_SERVICE) {
+    if (deployed()) {
       logger.error("mail skipped: MAILER_URL is not set in production", { kind: input.kind });
     } else {
       logger.info("mail skipped (mailer not configured)", { kind: input.kind });

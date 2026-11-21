@@ -17,7 +17,15 @@ export interface InviteDocData {
   locale?: unknown;
   invitedBy?: unknown;
   orgName?: unknown; // optional denormalized org name (not written today)
+  owner?: unknown; // true on a partner-API owner invite (no invitedBy)
 }
+
+/**
+ * Sender identity owner invites count against (helpers/mailLimits.ts): they
+ * have no inviting manager, so every partner-opened workspace shares this
+ * one per-sender daily cap.
+ */
+export const OWNER_INVITE_SENDER = "partner-api";
 
 export interface InviteEmailOptions {
   /**
@@ -74,8 +82,10 @@ export async function sendInviteEmailFor(
     return { skipped: "no_app_url" };
   }
 
-  // invitedBy is pinned to the creator's uid by firestore.rules.
+  // invitedBy is pinned to the creator's uid by firestore.rules. An owner
+  // invite (Admin SDK write by the partner API) has none.
   const invitedBy = typeof invite.invitedBy === "string" ? invite.invitedBy : "";
+  const owner = invite.owner === true;
 
   // Org name: prefer denormalized data on the invite, else read the org doc.
   // Inviter: replies to a no-reply@ sender bounce, so route them to the
@@ -101,6 +111,7 @@ export async function sendInviteEmailFor(
     role: typeof invite.role === "string" ? invite.role : "",
     inviteUrl,
     locale: typeof invite.locale === "string" ? invite.locale : undefined,
+    owner,
   });
   const idempotencyKey = resend
     ? `invite-${orgId}-${inviteId}-resend-${resend.at}`
@@ -110,7 +121,7 @@ export async function sendInviteEmailFor(
   const reserved = await reserveInviteEmail(db, {
     orgId,
     inviteId,
-    senderUid: resend ? resend.by : invitedBy,
+    senderUid: resend ? resend.by : invitedBy || (owner ? OWNER_INVITE_SENDER : ""),
     resend: !!resend,
     now: resend?.at,
   });

@@ -177,7 +177,11 @@ return 503. To develop against Stripe **test mode**:
 In production put `STRIPE_SECRET_KEY`/`STRIPE_WEBHOOK_SECRET` in Secret
 Manager, assign the same four lookup keys in the **live** catalog, set
 `APP_URL`, and point a Stripe webhook endpoint at
-`https://us-central1-<project>.cloudfunctions.net/api/billing/webhook`.
+`https://us-central1-<project>.cloudfunctions.net/api/billing/webhook`,
+subscribed to `checkout.session.completed`, `customer.subscription.updated`,
+`customer.subscription.deleted`, `invoice.payment_failed`, `invoice.paid`,
+`charge.refunded` and `charge.dispute.closed` (the last three feed the
+`payments` record — `docs/partner-api.md`).
 
 Checkout returns **503 `price_unavailable`** when a plan+interval resolves to
 no price — an unassigned lookup key, or a price whose product was archived.

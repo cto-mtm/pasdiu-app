@@ -11,14 +11,21 @@ export type MailLocale = "en" | "es";
 
 type RoleKey = "admin" | "pm" | "contractor" | "client";
 
-interface Dictionary {
+/** The strings that differ between a team invite and an owner invite. */
+interface InviteCopy {
   subject: string; // {orgName}
   heading: string; // {orgName}
   body: string; // {orgName}, {role}
   button: string;
-  linkFallback: string;
   footer: string; // {orgName}
+}
+
+interface Dictionary extends InviteCopy {
+  linkFallback: string;
   roles: Record<RoleKey, string>;
+  // Owner invite: the workspace was opened for the recipient (partner API),
+  // so nobody "invited them to join" — it is theirs to claim.
+  owner: InviteCopy;
 }
 
 const en: Dictionary = {
@@ -30,6 +37,13 @@ const en: Dictionary = {
   footer: "This invite was sent from the {orgName} workspace on Pasdiu.",
   // Mirrors app/src/i18n/locales/configs/roles.ts (contractor displays as Editor).
   roles: { admin: "Admin", pm: "Project Manager", contractor: "Editor", client: "Client" },
+  owner: {
+    subject: "Your Pasdiu workspace for {orgName} is ready",
+    heading: "{orgName} is ready on Pasdiu",
+    body: "A Pasdiu workspace has been opened for {orgName}. Sign in or create your account with this email address to become its owner.",
+    button: "Open my workspace",
+    footer: "You are receiving this because a Pasdiu workspace was opened for {orgName} with this address.",
+  },
 };
 
 const es: typeof en = {
@@ -40,6 +54,13 @@ const es: typeof en = {
   linkFallback: "O pega este enlace en tu navegador:",
   footer: "Esta invitación se envió desde el espacio de trabajo {orgName} en Pasdiu.",
   roles: { admin: "Administrador", pm: "Gestor de proyecto", contractor: "Editor", client: "Cliente" },
+  owner: {
+    subject: "Tu espacio de trabajo de Pasdiu para {orgName} está listo",
+    heading: "{orgName} ya está en Pasdiu",
+    body: "Se abrió un espacio de trabajo de Pasdiu para {orgName}. Inicia sesión o crea tu cuenta con esta dirección de correo para ser su propietario.",
+    button: "Abrir mi espacio de trabajo",
+    footer: "Recibes este correo porque se abrió un espacio de trabajo de Pasdiu para {orgName} con esta dirección.",
+  },
 };
 
 const DICTIONARIES: Record<MailLocale, Dictionary> = { en, es };
@@ -68,6 +89,8 @@ export interface InviteEmailInput {
   role: string; // one of the app's roles; unknown values render as-is
   inviteUrl: string;
   locale?: string;
+  /** Owner invite (partner-opened workspace): its own copy, no role line. */
+  owner?: boolean;
 }
 
 export interface RenderedEmail {
@@ -102,8 +125,9 @@ const BRAND = {
  * dark card, Boldonse display wordmark/heading, B612 Mono body, neutral
  * BaseButton-style CTA, cyan reserved for the fallback link.
  */
-export function renderInviteEmail({ orgName, role, inviteUrl, locale }: InviteEmailInput): RenderedEmail {
-  const d = dictionaryFor(locale);
+export function renderInviteEmail({ orgName, role, inviteUrl, locale, owner }: InviteEmailInput): RenderedEmail {
+  const dictionary = dictionaryFor(locale);
+  const d = { ...dictionary, ...(owner ? dictionary.owner : {}) };
   const roleName = d.roles[role as RoleKey] ?? role;
   const vars = { orgName, role: roleName };
   const htmlVars = { orgName: escapeHtml(orgName), role: escapeHtml(roleName) };

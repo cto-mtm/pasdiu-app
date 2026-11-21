@@ -46,6 +46,14 @@ const wrongAccount = computed(
 const preview = ref<InvitePreview | null>(null)
 const previewInvalid = ref(false)
 
+// What accepting means. An owner invite (a workspace opened for this person)
+// is not "joining as a role": the workspace becomes theirs.
+function inviteLine(invite: InviteInfo | InvitePreview): string {
+  return invite.owner
+    ? t('invite.ownerOf', { org: invite.orgName })
+    : t('invite.joinAs', { org: invite.orgName, role: t('roles.' + invite.role) })
+}
+
 async function loadInvite() {
   loading.value = true
   if (!auth.isAuthed) {
@@ -112,7 +120,7 @@ async function switchAccount() {
         <template v-else>
           <template v-if="preview">
             <p class="mt-3 text-center text-sm" style="color: var(--text-muted);">
-              {{ t('invite.joinAs', { org: preview.orgName, role: t('roles.' + preview.role) }) }}
+              {{ inviteLine(preview) }}
             </p>
             <p class="mt-2 text-center text-sm font-medium" style="color: var(--text);">
               {{ t('invite.useAccountFor', { email: preview.emailHint }) }}
@@ -149,10 +157,10 @@ async function switchAccount() {
       <!-- The accept flow. -->
       <template v-else-if="info">
         <p class="mt-3 text-center text-sm" style="color: var(--text-muted);">
-          {{ t('invite.joinAs', { org: info.orgName, role: t('roles.' + info.role) }) }}
+          {{ inviteLine(info) }}
         </p>
         <BaseButton class="mt-8 w-full" :disabled="busy" @click="accept">
-          {{ busy ? t('common.loading') : t('invite.accept') }}
+          {{ busy ? t('common.loading') : t(info.owner ? 'invite.acceptOwner' : 'invite.accept') }}
         </BaseButton>
         <p v-if="auth.error" class="mt-3 text-center text-sm" style="color: var(--accent-amber);">{{ auth.error }}</p>
       </template>

@@ -16,17 +16,11 @@ import {
   limitsOf,
   PAID_PLAN_IDS,
 } from "../helpers/stripeHandlers.js";
-import {
-  billingEnabled,
-  getStripe,
-  priceIdFor,
-  returnOrigin,
-} from "../helpers/stripe.js";
+import { BILLING_INTERVALS, billingEnabled, getStripe, returnOrigin } from "../helpers/stripe.js";
+import { createCheckoutSession } from "../helpers/checkout.js";
 import type { BillingInterval } from "../helpers/stripe.js";
 import { DISPLAY_PRICES } from "../plans.js";
 import type { PaidPlanId } from "../plans.js";
-
-const BILLING_INTERVALS: BillingInterval[] = ["month", "year"];
 
 // ── POST /billing/webhook (Stripe signature, NOT requireAuth) ───────────────
 export const billingWebhookHandler: RequestHandler = asyncHandler(async (req, res) => {
@@ -84,40 +78,15 @@ billingRouter.post(
     if (!billingEnabled()) throw new ApiError(503, "billing_disabled");
 
     const db = getFirestore();
-    const { ref: orgRef, snap: orgSnap } = await requireManagerAndGetOrg(db, orgId, user.uid);
-
-    // Resolve the price BEFORE touching Stripe customers: an unresolved slot
-    // used to reach Checkout as `price: ""` and surface as an opaque Stripe
-    // error, after having already created a customer for a doomed session.
-    const priceId = await priceIdFor(plan, interval);
-    if (!priceId) throw new ApiError(503, "price_unavailable");
-
-    const stripe = getStripe();
-    let customerId = orgSnap.get("stripeCustomerId");
-    if (typeof customerId !== "string" || !customerId) {
-      const customer = await stripe.customers.create({
-        name: orgSnap.get("name"),
-        email: emailOf(user),
-        metadata: { orgId },
-      });
-      customerId = customer.id;
-      await orgRef.update({ stripeCustomerId: customerId });
-    }
-
-    // Flat per-workspace pricing (BUSINESS_MODEL §2): always exactly one unit
-    // of the plan. Seats are a cap enforced on invite accept, never a billed
-    // quantity — sending the seat count would multiply the flat price by the
-    // size of the team, which is the entire thing this model removes.
-    const session = await stripe.checkout.sessions.create({
-      mode: "subscription",
-      customer: customerId,
-      line_items: [{ price: priceId, quantity: 1 }],
-      subscription_data: { metadata: { orgId, plan } },
-      metadata: { orgId, plan },
-      success_url: `${returnOrigin(req)}/settings?billing=success`,
-      cancel_url: `${returnOrigin(req)}/settings?billing=cancelled`,
+    const { snap: org } = await requireManagerAndGetOrg(db, orgId, user.uid);
+    const url = await createCheckoutSession({
+      org,
+      plan,
+      interval,
+      customerEmail: emailOf(user),
+      origin: returnOrigin(req),
     });
-    res.json({ url: session.url });
+    res.json({ url });
   })
 );
 

@@ -32,11 +32,11 @@ covered by the manual Stripe-CLI flow in the README instead.
 
 - Location: `firebase/functions/test/` (vitest, serial files)
 - `test/helpers.ts` is the single toolkit: supertest request client
-  (`get`/`post`/`del` + anon variants + `postWebhook`), `makeUserToken`
+  (`get`/`post`/`patch`/`del` + anon variants + `postWebhook`; `partnerGet`/`partnerPost` for the partner API's own app), `makeUserToken`
   (real Auth-emulator user + REST sign-in for a real ID token; also upserts
   the `users/{uid}` identity doc, mirroring the production invariant),
   `clearFirestore`, seed factories (`seedOrg`, `seedMember`, `seedUsage`,
-  `seedInvite`, `seedClient`, `seedTask`, `seedDeliverable`,
+  `seedInvite`, `seedClient`, `seedProject`, `seedPayment`, `seedTask`, `seedDeliverable`,
   `seedDeliverableType` — complete production-shaped docs, `over` spread
   last), `stripeEnv` (save/set/restore), `stripeSignature`, `pollUntil`,
   `containsKeyDeep`. Tests never hand-write Firestore docs or requests
@@ -75,6 +75,17 @@ prove compilation. `npm test` therefore runs
 `tsc --noEmit -p tsconfig.test.json` first (a check-only project covering
 `src/` + `test/`; the build tsconfig and `lib/` output are untouched).
 
+### The partner API
+
+`partnerApi` (`src/partners/`, `docs/partner-api.md`) has no Firebase user: its
+caller is a service account. Under the emulators its caller check is skipped,
+so `partners.test.ts` and `partners-payments.test.ts` call it openly through
+`partnerGet`/`partnerPost`. The deny paths — 401 missing or invalid token, 403
+caller not on the list, 503 not configured — are in `partners-auth.test.ts`,
+which builds the app with the check forced on and an injected token verifier
+(no Google needed). A new partner route needs both: its own cases, and a line
+in that file's "guards every route" list.
+
 ### The mandatory coverage matrix
 
 Every new protected route ships with tests covering, at minimum:
@@ -110,7 +121,8 @@ Deny paths get tests, not just happy paths — that's where the risk lives.
   path uses the client's API key.
 - **Scheduled jobs never fire in the emulator** — keep their logic in plain
   exported functions (`reconcileOrg`) and test those directly
-  (see `test/reconcile.test.ts`).
+  (see `test/reconcile.test.ts`). The same goes for the activation triggers
+  (`onClientCreated`/`onProjectCreated`): tests call `activationSignal`.
 - **Firestore *triggers* DO fire — run this suite firestore-only.** The
   one-shot commands above pass `--only firestore` deliberately. With the full
   emulator suite up (`npm run emulators`, i.e. what you have while developing)

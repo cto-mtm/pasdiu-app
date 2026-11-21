@@ -11,6 +11,13 @@ is confidential and org isolation is the primary security concern.
   Functions API. Firestore security rules provide defense-in-depth for
   direct client reads (some views read Firestore directly via mappers for
   performance), but role checks on member docs are the primary enforcement.
+- **Partner API:** `partnerApi` is a separate, private function for one
+  server-to-server caller, the MTM partner hub. Cloud Run IAM refuses anyone
+  without the invoker role; the code then verifies the caller's Google ID token
+  (audience `PARTNER_API_AUDIENCE`) against an allow-list
+  (`PARTNER_API_CALLERS`) and fails closed (503) when either is unset. It
+  returns ids, the business name and billing only, and reports the owner's
+  email only as a sha256 hash. See `docs/partner-api.md`.
 - **Access control:** Firebase Auth ID tokens. Roles (`admin`, `pm`,
   `contractor`, `client`) live on **member docs**
   (`orgs/{orgId}/members/{uid}`) — NOT on `users/{uid}` (which is
@@ -53,7 +60,7 @@ Set each with `firebase functions:secrets:set <NAME>`:
 | Secret | Used by | Notes |
 |--------|---------|-------|
 | `STRIPE_WEBHOOK_SECRET` | `POST /billing/stripe/webhook` | absent → webhook 400s |
-| `STRIPE_SECRET_KEY` | Checkout session creation | absent → checkout 500s |
+| `STRIPE_SECRET_KEY` | Checkout session creation (`api` and `partnerApi`) | absent → checkout 503s |
 
 ## Platform checklist (before production)
 
@@ -70,11 +77,15 @@ Set each with `firebase functions:secrets:set <NAME>`:
 ## Stripe integration
 
 - Webhook endpoint: signature-verified, handles `checkout.session.completed`,
-  `invoice.paid`, `customer.subscription.updated`,
-  `customer.subscription.deleted`.
+  `customer.subscription.updated`, `customer.subscription.deleted`,
+  `invoice.payment_failed` (the org's billing block) and `invoice.paid`,
+  `charge.refunded`, `charge.dispute.closed` (the `payments` record). The
+  Stripe endpoint must be subscribed to all seven.
 - No card numbers stored — Stripe handles all payment data.
 - Plan status is derived from webhook events and stored in the org's billing
   doc (plan, status, usage counts — no PII).
+- `payments/{invoiceId}` holds amounts, plan, interval, dates and refunds — no
+  card or customer details. Functions-only (no rules match block).
 
 ## What we do NOT store
 
