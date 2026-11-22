@@ -167,7 +167,7 @@ At ~390 paid workspaces the MVP infra bill is roughly $700–1,400/mo (including
 
 ### LTV / CAC sanity check (assumptions, to validate with data)
 
-SMB monthly churn 3.5% → ~29-month average lifetime → **LTV ≈ $1,830** gross-margin dollars per paid workspace. Self-serve CAC for a niche vertical at $200–400 gives **LTV:CAC of 4.6–9×** and CAC payback of 3–6 months — still healthy, with less headroom than the per-seat model's 5–10×. If churn measures worse than ~5%/mo the model degrades quickly; churn is the number to defend (annual plans at 16.7% discount, client-user lock-in, and the ledger/history as switching costs).
+SMB monthly churn 3.5% → ~29-month average lifetime → **LTV ≈ $1,830** gross-margin dollars per paid workspace. Self-serve CAC for a niche vertical at $200–400 (the partner channel's commission is costed apart, §10) gives **LTV:CAC of 4.6–9×** and CAC payback of 3–6 months — still healthy, with less headroom than the per-seat model's 5–10×. If churn measures worse than ~5%/mo the model degrades quickly; churn is the number to defend (annual plans at 16.7% discount, client-user lock-in, and the ledger/history as switching costs).
 
 For contrast, this is the arithmetic that killed the $12/$25 flat idea considered on the way here: at $12/mo, LTV is ~$360 against a $200–400 CAC — customers churn before payback — and a single 20-minute support email per month consumes ~83% of the annual revenue. Flat pricing only works at a price point that can absorb a support conversation.
 
@@ -215,3 +215,59 @@ Track from day one, in order of importance:
 - [SaaS Freemium Conversion Rates 2026 — First Page Sage](https://firstpagesage.com/seo-blog/saas-freemium-conversion-rates/) · [Freemium Conversion Benchmarks — daydream](https://www.withdaydream.com/library/insights/freemium-conversion-rate) · [SaaS Conversion Report — ChartMogul](https://chartmogul.com/reports/saas-conversion-report/)
 
 *Infrastructure prices verified July 2026. Revenue-side figures (ARPA, churn, CAC, session frequency) are stated assumptions pending real usage data.*
+
+## 10. Partner channel (added 2026-11-22)
+
+Pasdiu is sold through the MTM partner program as well as self-serve: outside people and
+companies bring workspaces and are paid a commission on what the workspace pays. Built in
+code (the partner API, `docs/partner-api.md`), not deployed, no partner signed.
+
+**The rule that makes it safe:** commission is paid only out of money already collected,
+after a 30-day hold, and is reversed if the payment is refunded. There is no advance.
+
+**What a partner is paid** (year one, then renewals in years 2 to 5):
+
+| Who | Annual plan | Monthly plan | Renewals |
+|---|---|---|---|
+| Associate (an individual seller) | 55% | 30% of each month | 10% |
+| Distributor (a company with reps) | 60% | 30% of each month | 15% |
+| Creator (a link, no selling in person) | 25% | 25%, first 12 months | none |
+
+Everything paid on one account in year one is capped at 70% of what it collected.
+**Agency is the exception:** the full rate applies to the first $490 collected in year
+one and at most 25% above it, because a large Agency workspace costs up to 37% of its
+price to serve (§4.3).
+
+**What Pasdiu keeps per workspace**, using §4.3's Firestore cost plus the 15% it says to
+add for writes, storage and transfer, plus Stripe's 2.9% + $0.30 per charge:
+
+| Plan, year one | Collected | Cost to serve + fees | Associate | Pasdiu keeps | At the 70% cap |
+|---|---|---|---|---|---|
+| Studio, annual | $490 | ~$21 small, ~$111 at cap | $269.50 | **~$200** (at cap ~$109) | ~$126 (at cap ~$36) |
+| Studio, monthly, 12 months | $588 | ~$27 small, ~$117 at cap | $176.40 | **~$385** (at cap ~$294) | n/a |
+| Agency, annual | $1,490 | ~$230 typical, ~$803 large | $519.50 | **~$741** (large ~$168) | the ceiling replaces the cap |
+| Agency, monthly, 12 months | $1,788 | ~$242 typical, ~$814 large | $471.50 | **~$1,075** (large ~$502) | the ceiling replaces the cap |
+
+Without the Agency ceiling a 55% commission would be $819.50 and a large workspace would
+lose about $130 in year one. A "pathological" Agency workspace (§4.3) loses money with
+or without a partner; the `limit()` fix there is still the real answer.
+
+**What this changes in the rest of this document:**
+
+- **CAC (§6).** The LTV / CAC check assumes $200 to $400 to acquire a workspace. An
+  Associate-sold Studio annual costs $269.50, inside that range, and Agency $519.50,
+  above it. Against the ~$1,830 LTV both still clear 3×, and unlike paid acquisition
+  nothing is spent before the customer pays.
+- **Contribution (§6).** The ~$64 monthly contribution per paid workspace is for a
+  workspace Pasdiu keeps whole. A partner-sold Studio annual contributes about $200 in
+  its first year (~$17 a month) and about $420 a year from year two (10% renewal). The
+  break-even counts in §6 hold for self-serve workspaces only; the partner share is
+  unknown until the pilot.
+- **Churn matters more.** Year one of a partner-sold account is thin and the margin
+  comes back in year two, so the 3.5% monthly churn assumption is the number this
+  channel depends on.
+
+Not decided: whether commission is taken before or after card fees (the tables take it
+on the full amount collected, which is how the engine works today).
+
+Source of the rates and rules: `mtmcya-partners-app/docs/program/personas-and-deals.md` and `decisions.md` there. If a rate changes, it changes there first and this section follows.
