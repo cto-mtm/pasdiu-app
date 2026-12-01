@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
-import type { DocumentSnapshot, Firestore } from "firebase-admin/firestore";
+import type { DocumentSnapshot, Firestore, WriteBatch } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { PARTNER_PRODUCT_ID, ProductAccount } from "@pasdiu/shared";
 import type { CreateAccountRequest } from "@pasdiu/shared";
@@ -34,6 +34,22 @@ const PARTNER_SOURCE_PREFIX = "p-";
 const OWNER_INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
+ * An owner invite nobody accepted this long after it was created has lapsed
+ * (the hub's decisions 72 and 89, register row F16): opening a workspace must
+ * not reserve a customer who never answered. Counted from `createdAt`, so a
+ * resend renews the link's expiry but never the hold. A lapsed invite no
+ * longer counts as "email already exists", cannot be resent, and is closed
+ * (with its workspace reported lapsed) when an account is opened for that
+ * email again. Until then a late acceptance is still honoured (contract §3).
+ */
+const OWNER_INVITE_LAPSE_MS = 14 * 24 * 60 * 60 * 1000;
+
+function hasLapsed(invite: DocumentSnapshot, now: number): boolean {
+  const createdAt = invite.get("createdAt") as Timestamp | undefined;
+  return createdAt instanceof Timestamp && createdAt.toMillis() <= now - OWNER_INVITE_LAPSE_MS;
+}
+
+/**
  * Language of the owner-invite email. The wire carries no locale; partner-opened
  * workspaces come from field sales in Spanish-speaking markets.
  */
@@ -54,6 +70,8 @@ interface PartnerBlock {
   /** End of the paid period, moved by collected payments (not by Stripe's renewal clock). */
   periodEnd: Timestamp | null;
   canceledAt: Timestamp | null;
+  /** Set when the owner invite lapsed unaccepted and the email was reused (canceledAt is set with it). */
+  lapsedAt?: Timestamp;
   updatedAt: Timestamp;
 }
 
@@ -203,14 +221,42 @@ export async function attributedOrg(db: Firestore, accountId: string): Promise<D
 
 /**
  * "Email already exists": the address belongs to a member of any workspace, or
- * a workspace is already waiting for it behind a pending owner invite.
+ * a workspace is already waiting for it behind a pending owner invite that has
+ * not lapsed. Otherwise answers the lapsed pending owner invites for it, which
+ * the new account closes.
  */
-async function emailExists(db: Firestore, email: string): Promise<boolean> {
+async function emailCheck(
+  db: Firestore,
+  email: string
+): Promise<{ exists: true } | { exists: false; lapsed: DocumentSnapshot[] }> {
   const [members, invites] = await Promise.all([
     db.collectionGroup("members").where("email", "==", email).limit(1).get(),
     db.collectionGroup("invites").where("email", "==", email).where("status", "==", "pending").get(),
   ]);
-  return !members.empty || invites.docs.some((invite) => invite.get("owner") === true);
+  if (!members.empty) return { exists: true };
+  const now = Date.now();
+  const ownerInvites = invites.docs.filter((invite) => invite.get("owner") === true);
+  if (ownerInvites.some((invite) => !hasLapsed(invite, now))) return { exists: true };
+  return { exists: false, lapsed: ownerInvites };
+}
+
+/**
+ * Close a lapsed owner invite (it expires now, so it can no longer be
+ * accepted) and report its workspace lapsed: `canceledAt` (what the feed
+ * carries) and `lapsedAt`, with `updatedAt` bumped so the hub sees it. A
+ * workspace whose owner did accept is left alone (its invite is not pending).
+ */
+function closeLapsedOwnerInvite(
+  batch: WriteBatch,
+  invite: DocumentSnapshot,
+  org: DocumentSnapshot | undefined,
+  now: Timestamp
+): void {
+  batch.update(invite.ref, { expiresAt: now, lapsedAt: now });
+  // Only an attributed, still ownerless workspace has a feed row to close.
+  if (org && isAttributed(org) && !org.get("partner.ownerAcceptedAt")) {
+    batch.update(org.ref, { "partner.canceledAt": now, "partner.lapsedAt": now, "partner.updatedAt": now });
+  }
 }
 
 /**
@@ -221,7 +267,13 @@ async function emailExists(db: Firestore, email: string): Promise<boolean> {
 export async function createAccount(req: CreateAccountRequest): Promise<ProductAccount> {
   if (!PAID_PLANS.includes(req.plan as PaidPlanId)) throw new ApiError(422, "unsupported_plan");
   const db = getFirestore();
-  if (await emailExists(db, req.ownerEmail)) throw new ApiError(409, "email_exists");
+  const check = await emailCheck(db, req.ownerEmail);
+  if (check.exists) throw new ApiError(409, "email_exists");
+  const now = Timestamp.now();
+  const lapsedOrgRefs = check.lapsed.flatMap((invite) => (invite.ref.parent.parent ? [invite.ref.parent.parent] : []));
+  const lapsedOrgs = new Map(
+    (lapsedOrgRefs.length > 0 ? await db.getAll(...lapsedOrgRefs) : []).map((org) => [org.ref.path, org])
+  );
 
   const inviteId = db.collection("orgs").doc().id;
   const orgRef = await createOrg(db, {
@@ -243,7 +295,9 @@ export async function createAccount(req: CreateAccountRequest): Promise<ProductA
         accepted: false,
       }),
     },
-    also: (batch, ref) =>
+    also: (batch, ref) => {
+      // Lapsed owner invites for this email must not attach later.
+      for (const invite of check.lapsed) closeLapsedOwnerInvite(batch, invite, lapsedOrgs.get(invite.ref.parent.parent?.path ?? ""), now);
       batch.set(ref.collection("invites").doc(inviteId), {
         email: req.ownerEmail,
         role: "admin",
@@ -253,8 +307,12 @@ export async function createAccount(req: CreateAccountRequest): Promise<ProductA
         expiresAt: Timestamp.fromMillis(Date.now() + OWNER_INVITE_TTL_MS),
         invitedBy: null,
         locale: OWNER_INVITE_LOCALE,
-      }),
+      });
+    },
   });
+  if (check.lapsed.length > 0) {
+    logger.info("lapsed owner invites closed", { orgIds: check.lapsed.map((i) => i.ref.parent.parent?.id) });
+  }
   logger.info("partner account created", { orgId: orgRef.id, source: req.source });
   return toProductAccount(await orgRef.get());
 }
@@ -265,9 +323,14 @@ export async function resendOwnerInvite(accountId: string): Promise<void> {
   const org = await attributedOrg(db, accountId);
   const inviteId = org.get("partner.ownerInviteId") as string | null;
   const inviteRef = inviteId ? org.ref.collection("invites").doc(inviteId) : null;
-  const invite = (await inviteRef?.get())?.data();
+  const inviteSnap = await inviteRef?.get();
+  const invite = inviteSnap?.data();
   // A link signup has no owner invite; an accepted or declined one is settled.
-  if (!inviteRef || !inviteId || invite?.status !== "pending") throw new ApiError(409, "no_pending_owner_invite");
+  if (!inviteRef || !inviteSnap || !inviteId || invite?.status !== "pending") {
+    throw new ApiError(409, "no_pending_owner_invite");
+  }
+  // Nobody accepted within 14 days: the hold is over and a resend cannot renew it.
+  if (hasLapsed(inviteSnap, Date.now())) throw new ApiError(409, "owner_invite_lapsed");
 
   await inviteRef.update({ expiresAt: Timestamp.fromMillis(Date.now() + OWNER_INVITE_TTL_MS) });
   const outcome = await sendInviteEmailFor(db, accountId, inviteId, invite, {

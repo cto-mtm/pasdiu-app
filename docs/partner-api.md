@@ -38,7 +38,7 @@ email pipeline (`helpers/inviteMail.ts`).
 
 | Hook | Called from | Does |
 |---|---|---|
-| `linkSignupFields` | `POST /orgs` | Org-doc fields for a signup from a partner link (`{}` otherwise) |
+| `linkSignupFields` | `POST /orgs`, only for the user's first workspace | Org-doc fields for a signup from a partner link (`{}` otherwise) |
 | `ownerAccepted` | invite accept | Stamps `ownerAcceptedAt` |
 | `renamed` | `PATCH /orgs/:orgId` | Bumps `updatedAt` (the feed reports the name) |
 | `billingChanged` | Stripe webhook, inside `applyBillingUpdate`'s transaction | Reports a plan change on a paying account, or the subscription ending (`canceledAt`) |
@@ -59,7 +59,7 @@ Base: the function URL, e.g.
 | Call | Body | Answers |
 |---|---|---|
 | `POST /partner/accounts` | `{ plan, businessName, ownerName, ownerEmail, whatsapp, partnerId, managerId, source }` | 201 the `ProductAccount`; 409 `email_exists`; 422 `unsupported` (plan) |
-| `POST /partner/accounts/:id/invite` | — | 204; 404; 409 `conflict` (owner already accepted, or a link signup) |
+| `POST /partner/accounts/:id/invite` | — | 204; 404; 409 `conflict` (owner already accepted, a link signup, or the invite has lapsed: `owner_invite_lapsed`) |
 | `POST /partner/accounts/:id/checkout` | `{ plan, interval }` | 200 `{ url }`; 404; 422 `unsupported`; 503 `not_configured` (billing off) |
 | `GET /partner/accounts?since=<iso>` | | 200 `{ accounts }` |
 | `GET /partner/payments?since=<iso>` | | 200 `{ payments }` |
@@ -122,6 +122,7 @@ writes):
   for; null on an unpaid link signup), `ownerEmailHash` (sha256 hex of the
   trimmed, lowercased email), `ownerInviteId`, `ownerAcceptedAt`,
   `activatedAt`, `firstPaidAt`, `interval`, `periodEnd`, `canceledAt`,
+  `lapsedAt` (only on a workspace whose owner invite lapsed; not on the wire),
   `updatedAt` (bumped on every change to a reported field; the feed's cursor).
 
 On every org doc: `billingInterval` (`month` / `year`), written by the webhook
@@ -150,14 +151,27 @@ Rules forbid a client from creating an invite that carries `owner`.
   signup.
 - **"Email already exists" (409).** The address belongs to a member of any
   workspace (any role, client reviewers included), or a workspace is already
-  waiting for it behind a pending owner invite. An ordinary pending team invite
-  does not count.
+  waiting for it behind a pending owner invite that has not lapsed. An ordinary
+  pending team invite does not count.
+- **An owner invite lapses** (contract §3, hub decisions 72 and 89, register
+  row F16) when nobody accepted it within 14 days of its `createdAt`. A resend
+  renews the link's `expiresAt` but never the hold, and a lapsed invite cannot
+  be resent (409 `owner_invite_lapsed`). From then on it no longer counts as
+  "email already exists": another partner, or the owner alone, can start
+  again. When an account is opened for that email again, in the same batch the
+  old invite expires (it can no longer be accepted) and the old workspace's
+  `partner` block gets `canceledAt` and `lapsedAt`, with `updatedAt` bumped,
+  so the hub sees it as canceled. Until then a late acceptance is honoured
+  (the contract allows it while no newer account exists). Nothing sweeps on a
+  timer: a lapsed workspace whose email is never reused keeps its row unchanged,
+  `ownerAcceptedAt: null` (the hub does not count it, decision 89). The owner
+  signing up alone (`POST /orgs`) does not close the old invite.
 - **Owner invite.** Pasdiu's own invite email (owner copy, Spanish — the wire
   carries no locale and partner-opened workspaces come from field sales in
   Spanish-speaking markets), sent by the `onInviteCreated` trigger like every
   invite, linking to `/invite/:orgId/:inviteId`. The customer signs in or signs
   up with that address and accepts; they become the owner and admin. The invite
-  lasts 14 days; a resend renews it. Owner-invite emails share one daily
+  lasts 14 days; a resend renews the link, not the hold (see the lapse above). Owner-invite emails share one daily
   sender cap (`OWNER_INVITE_SENDER`, 100 a day — `helpers/mailLimits.ts`), and a
   resend inside the 10-minute cooldown answers 204 without a second email.
   `ownerName` and `whatsapp` are accepted and not stored.
@@ -167,8 +181,19 @@ Rules forbid a client from creating an invite that carries `owner`.
   "in week 1"; the stamp does not — compare it with `createdAt`.
 - **Link signups.** A workspace created with `signupSource` starting `p-` gets
   an attribution with `source: 'link'` and `partnerCode` = the rest
-  (`?src=p-maria` → `maria`; codes are lowercased, and the first `?src=` a
-  browser saw wins). `campaign` is always null: `?c=` is not captured.
+  (`?src=p-maria` → `maria`; codes are lowercased). `campaign` is always null:
+  `?c=` is not captured. New customers only (hub decision 88): the server
+  credits a link only on the creating user's **first** workspace — a user who
+  is already a member of any workspace (any role) gets the `signupSource`
+  recorded and no attribution. Two simultaneous first `POST /orgs` from one
+  brand-new user are not serialised; both could be credited.
+- **The sticky link** (`app/src/lib/signupSource.ts`, hub decision 88). The
+  app keeps `?src=` in localStorage as `{ value, at }` for 90 days. A partner
+  code (`p-…`) replaces a kept non-partner value; within the 90 days the first
+  partner code wins and a non-partner value never replaces it; otherwise the
+  first value wins. An expired value reads as none and is cleared. A value
+  stored by an older build (a bare string) is of unknown age and is dropped.
+  The value is cleared once `POST /orgs` succeeds.
   Workspaces created with a `p-` source before this module shipped carry no
   blocks and are not reported; backfill them if any exist.
 - **Payments** come from this feed, written by the Stripe webhook. A payment
@@ -190,11 +215,13 @@ Rules forbid a client from creating an invite that carries `owner`.
 
 ## Tests
 
-`firebase/functions/test/partners.test.ts` (accounts, owner invite, feed,
-activation, checkout gates, manual rail), `partners-auth.test.ts` (the caller
+`firebase/functions/test/partners.test.ts` (accounts, owner invite and its
+lapse, feed, first-workspace link signups, activation, checkout gates, manual
+rail), `partners-auth.test.ts` (the caller
 check: 401 / 403 / 503, with an injected token verifier) and
 `partners-payments.test.ts` (webhook payment and refund recording, the payments
-feed). Rules: `firebase/rules-test/firestore.rules.test.mjs`. Not testable
+feed). Rules: `firebase/rules-test/firestore.rules.test.mjs`. The sticky link:
+`app/src/lib/signupSource.test.ts` (`npm test` in `app/`, unit tier, Node). Not testable
 offline, as for the rest of billing: the Checkout session itself, and a refund
 whose payment has no stored PaymentIntent (the webhook then asks Stripe which
 invoice the intent paid).

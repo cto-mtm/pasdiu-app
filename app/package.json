@@ -6,6 +6,8 @@
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "vue-tsc -b && vite build",
     "typecheck": "vue-tsc -b",
+    "test": "npm run typecheck && vitest run",
+    "test:watch": "vitest",
     "preview": "vite preview",
     "lint": "eslint .",
     "cap:sync": "npm run build && cap sync",

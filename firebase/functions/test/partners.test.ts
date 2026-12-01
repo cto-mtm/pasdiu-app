@@ -183,6 +183,79 @@ describe("POST /partner/accounts", () => {
   });
 });
 
+// ── An owner invite lapses (contract §3, decisions 72 and 89, register row F16) ──
+
+describe("an owner invite nobody accepted in 14 days lapses", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  /** Age the account's owner invite as if it had been created `days` ago. */
+  async function ageOwnerInvite(accountId: string, days: number) {
+    const org = await db().doc(`orgs/${accountId}`).get();
+    const inviteId = org.get("partner.ownerInviteId") as string;
+    const ref = org.ref.collection("invites").doc(inviteId);
+    await ref.update({ createdAt: Timestamp.fromMillis(Date.now() - days * DAY) });
+    return { inviteId, ref };
+  }
+
+  it("still holds the email on day 13", async () => {
+    const first = await openAccount();
+    await ageOwnerInvite(first.accountId, 13);
+    const retry = await partnerPost("/accounts", accountBody({ partnerId: "partner-2" }));
+    expect(retry.status).toBe(409);
+    expect(retry.body.code).toBe("email_exists");
+  });
+
+  it("frees the email: another partner opens an account, the old invite closes and the old workspace reports lapsed", async () => {
+    const first = await openAccount({ ownerEmail: "lapse-owner@x.test" });
+    const { inviteId, ref } = await ageOwnerInvite(first.accountId, 15);
+
+    const second = await openAccount({ ownerEmail: "lapse-owner@x.test", partnerId: "partner-2", managerId: null });
+    expect(second.accountId).not.toBe(first.accountId);
+    expect(second.attribution.partnerId).toBe("partner-2");
+
+    // The old invite can no longer be accepted.
+    expect(((await ref.get()).get("expiresAt") as Timestamp).toMillis()).toBeLessThanOrEqual(Date.now());
+    const token = await makeUserToken({ uid: "u-pa-late", email: "lapse-owner@x.test" });
+    expect((await post(`/orgs/${first.accountId}/invites/${inviteId}/accept`, token)).status).toBe(404);
+    expect((await db().doc(`orgs/${first.accountId}`).get()).get("ownerUid")).toBeNull();
+
+    // The hub sees the old account move, canceled, and the new one untouched.
+    const rows = await feed(first.updatedAt);
+    const old = rows.find((r) => r.accountId === first.accountId)!;
+    expect(old.canceledAt).not.toBeNull();
+    expect(old.ownerAcceptedAt).toBeNull();
+    expect(old.updatedAt > first.updatedAt).toBe(true);
+    expect(old.attribution).toEqual(first.attribution); // never rewritten
+    expect((await db().doc(`orgs/${first.accountId}`).get()).get("partner.lapsedAt")).toBeInstanceOf(Timestamp);
+    expect(rows.find((r) => r.accountId === second.accountId)?.canceledAt).toBeNull();
+
+    // The new invite holds the email again.
+    expect((await partnerPost("/accounts", accountBody({ ownerEmail: "lapse-owner@x.test", partnerId: "partner-3" }))).status).toBe(409);
+  });
+
+  it("a resend renews the link's expiry but never the hold, and a lapsed invite cannot be resent", async () => {
+    const first = await openAccount();
+    await ageOwnerInvite(first.accountId, 13);
+    expect((await partnerPost(`/accounts/${first.accountId}/invite`)).status).toBe(204);
+    await ageOwnerInvite(first.accountId, 15); // createdAt is untouched by the resend
+    const res = await partnerPost(`/accounts/${first.accountId}/invite`);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: "owner_invite_lapsed", code: "conflict" });
+    expect((await partnerPost("/accounts", accountBody({ partnerId: "partner-2" }))).status).toBe(201);
+  });
+
+  it("honours a late acceptance while no newer account exists for the email", async () => {
+    const first = await openAccount({ ownerEmail: "late-owner@x.test" });
+    const { inviteId } = await ageOwnerInvite(first.accountId, 15); // expiresAt still ahead after a resend
+    await db().doc(`orgs/${first.accountId}/invites/${inviteId}`).update({ expiresAt: Timestamp.fromMillis(Date.now() + DAY) });
+    const token = await makeUserToken({ uid: "u-pa-late-ok", email: "late-owner@x.test" });
+    expect((await post(`/orgs/${first.accountId}/invites/${inviteId}/accept`, token)).status).toBe(200);
+    const [row] = await feed();
+    expect(row.ownerAcceptedAt).not.toBeNull();
+    expect(row.canceledAt).toBeNull();
+  });
+});
+
 // ── The owner invite: email, acceptance, resend ─────────────────────────────
 
 describe("owner invite", () => {
@@ -357,6 +430,30 @@ describe("GET /partner/accounts (the feed)", () => {
     expect(accounts[0].ownerAcceptedAt).toBe(accounts[0].createdAt); // they signed up themselves
     // The marketing field is untouched.
     expect((await db().doc(`orgs/${created.body.orgId}`).get()).get("signupSource")).toBe("p-maria");
+  });
+
+  it("credits a link only on the user's first workspace (decision 88): a later one keeps the source, uncredited", async () => {
+    const token = await makeUserToken({ uid: "u-pa-link-2nd", email: "second@x.test" });
+    const first = await post("/orgs", token, { name: "First Studio", signupSource: "p-maria" });
+    const second = await post("/orgs", token, { name: "Second Studio", signupSource: "p-pedro" });
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const later = await db().doc(`orgs/${second.body.orgId}`).get();
+    expect(later.get("signupSource")).toBe("p-pedro");
+    expect(later.get("attribution")).toBeUndefined();
+    expect(later.get("partner")).toBeUndefined();
+    expect((await feed()).map((r) => r.accountId)).toEqual([first.body.orgId]);
+  });
+
+  it("never credits an existing user: a member of any workspace (a client reviewer too) gets no attribution", async () => {
+    await seedOrg("org-agency");
+    await seedMember("org-agency", "u-pa-existing-rev", "client", { email: "reviewer@x.test" });
+    const token = await makeUserToken({ uid: "u-pa-existing-rev", email: "reviewer@x.test" });
+    const created = await post("/orgs", token, { name: "My Own Studio", signupSource: "p-maria" });
+    expect(created.status).toBe(201);
+    const org = await db().doc(`orgs/${created.body.orgId}`).get();
+    expect(org.get("signupSource")).toBe("p-maria");
+    expect(org.get("attribution")).toBeUndefined();
+    expect(await feed()).toEqual([]);
   });
 
   it("leaves out workspaces with no partner: a plain signup, a marketing source, a bare `p-`", async () => {

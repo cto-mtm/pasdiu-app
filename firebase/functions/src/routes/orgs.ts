@@ -207,14 +207,22 @@ orgsRouter.post(
     // (mtmcya-dashboard metrics-plan.md §6); anything malformed is dropped.
     const signupSource = signupSourceOf(req.body?.signupSource);
 
+    const db = getFirestore();
     const email = emailOf(user);
-    const orgRef = await createOrg(getFirestore(), {
+    // A partner link credits new customers only (the hub's decision 88): only
+    // a user's FIRST workspace carries a link attribution. Anyone already a
+    // member of a workspace (any role) is an existing user; their source is
+    // still recorded, never credited.
+    const firstWorkspace =
+      !!signupSource &&
+      (await db.collectionGroup("members").where("uid", "==", user.uid).limit(1).get()).empty;
+    const orgRef = await createOrg(db, {
       name,
       owner: { uid: user.uid, displayName: displayNameOf(user), email },
       fields: {
         ...(signupSource ? { signupSource } : {}),
         // A `p-<code>` source is a partner's link: reported to the partner hub.
-        ...linkSignupFields(signupSource, email),
+        ...(firstWorkspace ? linkSignupFields(signupSource, email) : {}),
       },
     });
 
