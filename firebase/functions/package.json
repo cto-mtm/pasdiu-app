@@ -2,7 +2,7 @@
   "name": "pasdiu-functions",
   "description": "Cloud Functions API for the Pasdiu app",
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "main": "lib/index.js",
   "type": "module",
