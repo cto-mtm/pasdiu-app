@@ -5,7 +5,7 @@ import { ApiError } from "../helpers/apiErrors.js";
 // Who may call the partner API. Server to server only: the caller is the MTM
 // partner hub's runtime service account, presenting a Google-signed ID token.
 //
-// Cloud Run IAM (`invoker: 'private'` on the function) has already refused
+// Cloud Run IAM (invoker = the hub's runtime account only on the function) has already refused
 // anyone without roles/run.invoker by the time this runs. This is the second
 // lock, and the one that says WHICH caller it is: the token must be minted for
 // this function (PARTNER_API_AUDIENCE) by a service account on the allow-list

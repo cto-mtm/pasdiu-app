@@ -14,7 +14,7 @@ const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
 export const partnerApi = onRequest(
   {
     region: "us-east5",
-    invoker: "private",
+    invoker: ["856021254395-compute@developer.gserviceaccount.com"],
     maxInstances: 5,
     secrets: [stripeSecretKey],
   },

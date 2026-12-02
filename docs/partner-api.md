@@ -18,7 +18,7 @@ sister products use:
 
 | File | Holds |
 |---|---|
-| `index.ts` | The `partnerApi` function (`invoker: 'private'`, region `us-east5`), re-exported from `src/index.ts` |
+| `index.ts` | The `partnerApi` function (invoker = the hub's runtime account only, region `us-east5`), re-exported from `src/index.ts` |
 | `auth.ts` | The caller check (below) |
 | `routes.ts` | The Express app and its routes: parse, call, answer in the `{ error, code }` envelope |
 | `accounts.ts` | Opening an attributed workspace, the owner invite and its resend, the accounts feed, the mapping from an org doc to `ProductAccount`, the activation moment |
@@ -75,7 +75,7 @@ Feeds: `since` is inclusive (`updatedAt >= since`), rows are ordered by
 
 Two locks:
 
-1. **Cloud Run IAM.** The function is `invoker: 'private'`: Google refuses any
+1. **Cloud Run IAM.** The function is invoker = the hub's runtime account only: Google refuses any
    caller without `roles/run.invoker` before our code runs.
 2. **The caller check** (`auth.ts`). The request must carry a Google-signed ID
    token whose audience is this function and whose (verified) email is on the
@@ -92,8 +92,9 @@ in the integration tests there is no IAM and no Google to mint a token, so the
 check is skipped there — and only there: `FUNCTIONS_EMULATOR` marks the emulator, and on
 Cloud Run (`K_SERVICE` without it) the check always runs.
 
-Granting the hub the invoker role (once, after the first deploy; a redeploy
-keeps it):
+> Since 2026-12-01 the function names the hub's runtime account as its only invoker in code, so every deploy writes the `roles/run.invoker` binding itself. With `invoker: 'private'` a `firebase deploy` reset the binding and the hub got 403 until it was granted again; the grant command below is now only for recovery.
+
+Granting the hub the invoker role (recovery only: a deploy now writes it):
 
 ```bash
 gcloud functions add-invoker-policy-binding partnerApi \
