@@ -233,6 +233,30 @@ describe("an owner invite nobody accepted in 14 days lapses", () => {
     expect((await partnerPost("/accounts", accountBody({ ownerEmail: "lapse-owner@x.test", partnerId: "partner-3" }))).status).toBe(409);
   });
 
+  it("a third reuse of the email leaves the first lapsed workspace as it was", async () => {
+    const first = await openAccount({ ownerEmail: "reuse-owner@x.test" });
+    await ageOwnerInvite(first.accountId, 15);
+    const second = await openAccount({ ownerEmail: "reuse-owner@x.test", partnerId: "partner-2", managerId: null });
+    const closed = (await db().doc(`orgs/${first.accountId}`).get()).get("partner") as { canceledAt: Timestamp; updatedAt: Timestamp };
+    await ageOwnerInvite(second.accountId, 15);
+    await openAccount({ ownerEmail: "reuse-owner@x.test", partnerId: "partner-3", managerId: null });
+    const again = (await db().doc(`orgs/${first.accountId}`).get()).get("partner") as { canceledAt: Timestamp; updatedAt: Timestamp };
+    expect(again.canceledAt.toMillis()).toBe(closed.canceledAt.toMillis());
+    expect(again.updatedAt.toMillis()).toBe(closed.updatedAt.toMillis());
+    expect((await db().doc(`orgs/${second.accountId}`).get()).get("partner.canceledAt")).toBeInstanceOf(Timestamp);
+  });
+
+  it("a workspace that paid without its owner accepting never lapses: the email stays taken, a resend still works (decision 89)", async () => {
+    const first = await openAccount({ ownerEmail: "paid-owner@x.test" });
+    await db().doc(`orgs/${first.accountId}`).update({ "partner.firstPaidAt": Timestamp.now() });
+    await ageOwnerInvite(first.accountId, 15);
+    const retry = await partnerPost("/accounts", accountBody({ ownerEmail: "paid-owner@x.test", partnerId: "partner-2" }));
+    expect(retry.status).toBe(409);
+    expect(retry.body.code).toBe("email_exists");
+    expect((await db().doc(`orgs/${first.accountId}`).get()).get("partner.canceledAt")).toBeNull();
+    expect((await partnerPost(`/accounts/${first.accountId}/invite`)).status).toBe(204);
+  });
+
   it("a resend renews the link's expiry but never the hold, and a lapsed invite cannot be resent", async () => {
     const first = await openAccount();
     await ageOwnerInvite(first.accountId, 13);

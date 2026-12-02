@@ -14,6 +14,8 @@ const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
 export const partnerApi = onRequest(
   {
     region: "us-east5",
+    // The hub's runtime account, the same one PARTNER_API_CALLERS lists: change both
+    // together. A deploy writes the IAM binding from this list.
     invoker: ["856021254395-compute@developer.gserviceaccount.com"],
     maxInstances: 5,
     secrets: [stripeSecretKey],

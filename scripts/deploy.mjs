@@ -36,7 +36,7 @@ const CONFIG = {
   // Auth emulators, so the gate uses the self-contained `test:integration:exec`
   // (kills stale ports → builds shared → boots emulators one-shot → vitest).
   // Empty array = no gate. Skip with --skip-tests.
-  testGate: ['npm run test:integration:exec'],
+  testGate: ['npm run test --workspace app', 'npm run test:integration:exec'],
   // test:integration:exec already frees the ports itself, so no extra kill here.
   killEmulatorPorts: false,
 };

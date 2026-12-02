@@ -237,7 +237,9 @@ async function emailCheck(
   const now = Date.now();
   const ownerInvites = invites.docs.filter((invite) => invite.get("owner") === true);
   if (ownerInvites.some((invite) => !hasLapsed(invite, now))) return { exists: true };
-  return { exists: false, lapsed: ownerInvites };
+  // An invite already closed stays "pending" with a `lapsedAt`: closing it again would
+  // move its workspace's `canceledAt` on every later reuse of the email.
+  return { exists: false, lapsed: ownerInvites.filter((invite) => !invite.get("lapsedAt")) };
 }
 
 /**
@@ -254,7 +256,7 @@ function closeLapsedOwnerInvite(
 ): void {
   batch.update(invite.ref, { expiresAt: now, lapsedAt: now });
   // Only an attributed, still ownerless workspace has a feed row to close.
-  if (org && isAttributed(org) && !org.get("partner.ownerAcceptedAt")) {
+  if (org && isAttributed(org) && !org.get("partner.ownerAcceptedAt") && !org.get("partner.firstPaidAt")) {
     batch.update(org.ref, { "partner.canceledAt": now, "partner.lapsedAt": now, "partner.updatedAt": now });
   }
 }
@@ -274,6 +276,9 @@ export async function createAccount(req: CreateAccountRequest): Promise<ProductA
   const lapsedOrgs = new Map(
     (lapsedOrgRefs.length > 0 ? await db.getAll(...lapsedOrgRefs) : []).map((org) => [org.ref.path, org])
   );
+  // A workspace that paid counts as accepted (decision 89): its invite never lapses,
+  // so the email stays taken and that paying customer is never reported canceled.
+  if ([...lapsedOrgs.values()].some((org) => org.get("partner.firstPaidAt"))) throw new ApiError(409, "email_exists");
 
   const inviteId = db.collection("orgs").doc().id;
   const orgRef = await createOrg(db, {
@@ -329,8 +334,9 @@ export async function resendOwnerInvite(accountId: string): Promise<void> {
   if (!inviteRef || !inviteSnap || !inviteId || invite?.status !== "pending") {
     throw new ApiError(409, "no_pending_owner_invite");
   }
-  // Nobody accepted within 14 days: the hold is over and a resend cannot renew it.
-  if (hasLapsed(inviteSnap, Date.now())) throw new ApiError(409, "owner_invite_lapsed");
+  // Nobody accepted within 14 days: the hold is over and a resend cannot renew it,
+  // unless the workspace paid (decision 89: it counts as accepted and never lapses).
+  if (!org.get("partner.firstPaidAt") && (inviteSnap.get("lapsedAt") || hasLapsed(inviteSnap, Date.now()))) throw new ApiError(409, "owner_invite_lapsed");
 
   await inviteRef.update({ expiresAt: Timestamp.fromMillis(Date.now() + OWNER_INVITE_TTL_MS) });
   const outcome = await sendInviteEmailFor(db, accountId, inviteId, invite, {

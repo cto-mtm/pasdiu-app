@@ -167,6 +167,7 @@ Rules forbid a client from creating an invite that carries `owner`.
   timer: a lapsed workspace whose email is never reused keeps its row unchanged,
   `ownerAcceptedAt: null` (the hub does not count it, decision 89). The owner
   signing up alone (`POST /orgs`) does not close the old invite.
+  An account that has paid counts as accepted (decision 89) and never lapses: its invite keeps holding the email, a resend opens a new window, and it is never reported canceled by a lapse. An invite already closed (`lapsedAt`) is never closed again when the email is reused.
 - **Owner invite.** Pasdiu's own invite email (owner copy, Spanish — the wire
   carries no locale and partner-opened workspaces come from field sales in
   Spanish-speaking markets), sent by the `onInviteCreated` trigger like every
