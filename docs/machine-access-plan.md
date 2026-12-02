@@ -7,8 +7,8 @@ real multi-stage deliverables, with machines and Luis as assignees on the
 same board, and review (including "approve all") happens in Pasdiu. Later
 the same day: many workflows per workspace became a phase of its own, and
 the brief became the way context reaches whoever does a stage, campaign
-creation moved into Pasdiu as phase 6, and Dirumed lost its special
-handling. The
+creation moved into Pasdiu as phase 6 (campaigns made there live in
+marketing's database), and Dirumed lost its special handling. The
 mirror design this replaces is kept in
 `docs/archive/machine-access-plan-mirror-design.md`. Spans `pasdiu-app` and
 `mtmcya-marketing`.
@@ -85,7 +85,8 @@ owner. A sync never writes to the owner's side.
 | Data | Owner | What the other side holds |
 |---|---|---|
 | Brand identity, voice, guardrails | Marketing (git) | Read-only brief lines on the client |
-| Campaign brief | Marketing (git) | Read-only brief lines on the project, and a link to the file or pull request on GitHub |
+| Campaign made before phase 6 | Marketing (git) | Read-only brief lines on the project |
+| Campaign made in Pasdiu (phase 6 on) | Marketing (Firestore `campaigns/`) | Read-only brief lines on the project; and a snapshot file on GitHub, which is a record and never read back |
 | Plan item: storyboard, captions | Marketing (Firestore `plans/`) | Summary lines and a link on the deliverable |
 | Media | Marketing (Storage) | A link |
 | Slots, posts, publish state | Marketing | Stage status |
@@ -345,7 +346,7 @@ so a consumer can tell them apart.
 | D10 | Where does a new deliverable's workflow come from by default? | **Decided 2026-12-02:** its deliverable type; the person creating the batch can change it. A project default only if you find yourself overriding often | — |
 | D11 | Does campaign creation (phase 6) come before the same-week re-render (phase 7)? | **Decided 2026-12-02: yes** | — |
 | D12 | Are campaign proposals separate deliverables you approve one of, with the rest canceled? | **Decided 2026-12-02: yes** | — |
-| D13 | Do campaigns created in Pasdiu skip the git review that briefs get today? | **Revised 2026-12-02 (Luis): no.** An approved proposal becomes a pull request on the marketing repo, linked from Pasdiu. Git stays the owner of every campaign | — |
+| D13 | Where does a campaign made in Pasdiu live? | **Decided 2026-12-02 (third pass): in marketing's database**, reviewed in Pasdiu. Brand identity and guardrails stay in git. GitHub gets a snapshot as a record, with no merge and no deploy. (Earlier the same day this read "a pull request on the marketing repo"; that was dropped because every campaign would wait on a hand merge and deploy, a hire would need GitHub and deploy rights, and full automation would mean a function shipping changes to its own repo) | — |
 | D7 | Should `approve` stop delivering a deliverable at a middle stage? | **Decided 2026-12-02:** yes, as its own fix. This plan no longer depends on it (fact 22) | — |
 
 **D6 in plain words.** An API key is a long password that a program sends
@@ -833,10 +834,9 @@ use.
 
 **The shape**
 
-- **A campaign is a project.** Its brief shows what the campaign file
-  holds: strategy, audience, tone, language, channels, weight, whether it
-  ends or runs on. The file in git stays the owner; the project links to
-  it.
+- **A campaign is a project.** Its brief shows what the campaign holds:
+  strategy, audience, tone, language, channels, weight, whether it ends or
+  runs on. Marketing's database owns it (D13); the project shows a copy.
 - **Asking for one** is creating a "Campaign request" in the brand's
   client: one line of direction, or nothing ("propose what comes next").
 - **Proposals are deliverables** (D12), three by default, made by a machine
@@ -844,14 +844,13 @@ use.
   builds on, its cadence, a few sample posts and a rough cost. They land in
   the review queue. **Approving one picks it**; the sync cancels the others.
   Sending one back with a note asks for another round with that direction.
-- **The chosen proposal becomes a pull request** (D13): marketing writes
-  the campaign file from it and opens a pull request on its own repo. The
-  link is put on the project, so "see exactly what was created" is one
-  click. Merging and deploying is what makes the campaign live.
-- Once it is live, a second machine stage
-  drafts its content plan: the plan items, each a content deliverable at
-  Storyboard, created as one batch. From there phases 4 and 5 apply
-  unchanged.
+- **The chosen proposal becomes the campaign at once.** Marketing validates
+  it and writes it to `campaigns/`; it is usable by the next run, with no
+  merge and no deploy. A snapshot goes to GitHub and its link is put on the
+  project, so "see exactly what was created" is still one click.
+- A second machine stage then drafts its content plan: the plan items, each
+  a content deliverable at Storyboard, created as one batch. From there
+  phases 4 and 5 apply unchanged.
 
 As a workflow, using phase 2: `Proposals (machine) → Choose (Luis) →
 Content plan (machine) → Review plan (Luis)`.
@@ -883,72 +882,71 @@ campaign, so it belongs to the project:
 
 **What changes in marketing**
 
-- **Campaigns stay in git.** Nothing about how campaigns are stored or
-  loaded changes, and there is no second source to keep in step. The new
-  work is writing a campaign file from an approved proposal and opening the
-  pull request. `github.ts` already does this for blog articles on the
-  website repos (`commitFiles` takes any repo); the token it uses needs
-  access to the marketing repo too, which Luis grants.
+- **Campaigns as data.** A `campaigns/` collection, validated by the same
+  `campaignSchema` on every write and every read (the way `plans/` already
+  is), and combined at load time with the brand kit from git. A document
+  that fails validation is skipped and logged loudly; it never stops a run.
+- **Both sources are read.** The campaigns already in git keep working
+  untouched. One loader in `db.ts` returns git campaigns plus database
+  campaigns; everything that imports the campaign list from `@mtm/brands`
+  today goes through it. An id that exists in both is an error, not a
+  silent override. A git campaign moves to the database only when someone
+  chooses to move it.
+- **Operating switches become data too** for database campaigns: pausing,
+  resuming and changing the weight no longer need a deploy. A small
+  `campaigns` CLI (in the mould of `plans`) covers them until Pasdiu does.
 - **The planner gets built** (fact 28), as two jobs behind `llm.ts`: draft
   proposals, draft a content plan. The hourly sync starts one when a
   machine stage of a campaign workflow is waiting, and writes the result
-  back as deliverables and brief fields. Plan items are data already, so
-  the content plan goes straight into `plans/` as drafts.
-- **The cost of keeping git:** a campaign is not live until its pull
-  request is merged and marketing is deployed, both by hand today. That is
-  a second review of something already picked in Pasdiu. It is accepted
-  for now because the diff is the clearest record of what was created.
+  back as deliverables and brief fields. The content plan goes straight
+  into `plans/` as drafts.
+- **What is given up:** the compile-time check a TypeScript campaign file
+  gets, and review by diff. Schema validation replaces the first; picking
+  the proposal and reviewing its plan in Pasdiu replace the second.
+- **Brand identity and guardrails stay in git**, reviewed as diffs. A
+  campaign cannot override a guardrail; the loader takes them from the
+  brand, never from the campaign document.
 
-**How the pull request gets made**
+**The GitHub snapshot: a record, not the source**
 
-1. Build the campaign from the approved proposal and validate it against
-   `campaignSchema` before anything is committed. An invalid one sets the
-   stage `blocked` with the error; it never reaches GitHub.
-2. **Write it as data, not as code.** The function commits a validated data
-   file (the campaign's fields) that a small fixed wrapper loads, in place
-   of a generated TypeScript file. Generated code can fail to compile in
-   ways nobody sees until a deploy; a data file that passed the schema
-   cannot.
-3. Commit it on a new branch with the line that registers it in
-   `brands/index.ts`, through `commitFiles` in `helpers/github.ts`, and
-   open the pull request against `cto-mtm/mtmcya-marketing`.
-4. Put the pull request's link on the Pasdiu project (`external.url`), and
-   move the stage on when it is merged (a daily check through `github.ts`,
-   the same one the blog workflow would use).
-
-Registering the campaign edits a file that already exists. The blog flow
-only ever adds new files, so check first that `commitFiles` can update one
-(GitHub's contents API needs the existing file's `sha`), and extend it if
-not. Two pull requests open at once both touch `brands/index.ts` and will
-conflict; register campaigns in a way that avoids that, such as one small
-registration file per campaign, if it comes up.
+- When a campaign is created or its brief changes, marketing commits the
+  campaign as a data file to a **`campaign-records` branch** of the
+  marketing repo (one file per campaign, overwritten on change, so the
+  file's history is the campaign's history). The link to that file is put
+  on the Pasdiu project (`external.url`).
+- It is never read back. Nothing loads campaigns from that branch, and it
+  is not part of any build or deploy. It is listed in "Who owns what" as a
+  copy, and the file itself starts with a line saying the database is the
+  source.
+- A failed snapshot does not block the campaign: it is retried on the next
+  hourly run and shows on the project as "record not written yet".
+- Uses `commitFiles` in `helpers/github.ts` in its direct-commit mode
+  against that branch. Overwriting a file needs its existing `sha` from
+  GitHub's contents API; check `commitFiles` handles that and extend it if
+  not.
 
 **The credential**
 
 - The function authenticates with a fine-grained personal access token.
   Today's `BLOG_GITHUB_TOKEN` covers only the website repos.
 - **Use a second token, for the marketing repo only**, in its own secret
-  (`CAMPAIGN_GITHUB_TOKEN`), with Contents and Pull requests read + write
-  on `cto-mtm/mtmcya-marketing` and nothing else. This keeps "can write
-  blog posts" apart from "can propose changes to the pipeline's own code".
-  `github.ts` takes the token as a parameter instead of reading one env
-  var. (Extending the existing token to the marketing repo also works and
-  needs no new secret; it is the weaker choice.)
-- Bind the secret to the function that opens the pull request. The blog
-  token is bound only to `generateBlog` today (`BLOG_SECRETS` in
+  (`CAMPAIGN_GITHUB_TOKEN`), with Contents read + write on
+  `cto-mtm/mtmcya-marketing` and nothing else (no pull-request permission
+  is needed). `github.ts` takes the token as a parameter instead of reading
+  one env var.
+- Bind the secret to the function that writes the snapshot. The blog token
+  is bound only to `generateBlog` today (`BLOG_SECRETS` in
   `helpers/secrets.ts`).
 - Fine-grained tokens expire. Note the date where the other renewals are
-  tracked; an expired token should show as a `blocked` stage with a plain
-  reason, not as a silent failure.
+  tracked; an expired token shows as "record not written yet", with the
+  reason, and campaigns keep working.
 
-**Two safeguards, both Luis's to set up**
+**One safeguard, Luis's to set up**
 
-- **Protect `main` on the marketing repo** so changes arrive only by pull
-  request. The function can then only ever propose; a person still merges.
-- **Never the direct-commit mode for this repo.** `commitFiles` has
-  `openPr: false`, which commits straight to the base branch. The campaign
-  path must not be able to pass it: hard-code `openPr: true` there and
-  cover it with a test.
+- **Protect `main` on the marketing repo.** A fine-grained token cannot be
+  limited to one branch, so branch protection is what guarantees the
+  snapshot token can never change the pipeline's code. The snapshot path
+  hard-codes the `campaign-records` branch, with a test.
 
 **The path to handing it over**
 
@@ -959,14 +957,12 @@ registration file per campaign, if it comes up.
 | Delegated | The hire | The hire | Luis, or the hire |
 | Automated | The machine, when a campaign is running low | A rule, or the machine | Nobody, for campaigns that have earned `requireApproval: false` |
 
-The last row also needs the pull request to merge and deploy by itself.
-That is a separate decision about the marketing repo, to make when the
-rows above it are routine.
-
 Each row is a change of assignee on a stage, plus one switch per campaign
 for the last. Nothing has to be rebuilt to move down the table.
 
-**Not decided here:** how a proposal's cost is estimated; whether the
+**Not decided here:** how pausing a campaign or changing its weight is done
+from Pasdiu (the CLI covers it meanwhile); whether an existing git campaign
+is ever moved to the database; how a proposal's cost is estimated; whether the
 proposer may suggest retiring a running campaign; how many ongoing
 campaigns a brand's weekly slots can carry (`weight` shares them today).
 
@@ -1125,7 +1121,7 @@ status and add a note in one go (phase 0 finds out); whether `meta`
 values have any size limit (none was found in the shared schemas), which
 sets how much a packet can carry; what Analytics and the capacity view
 assume about a single workflow; everything in phase 6 beyond the facts it
-cites: whether the GitHub token marketing holds may write to the marketing repo (`github.ts`'s `commitFiles` takes any repo, but the token was issued for the website repos), whether `commitFiles` can update a file that already exists, whether `main` on the marketing repo is protected today, what the RSS
+cites: how many places in marketing import the campaign list (the loader's real cost), whether `commitFiles` can overwrite a file that already exists, whether `main` on the marketing repo is protected today, what the RSS
 news campaign looks like so far, and whether three proposals per request is
 affordable; the rules-test suite's current contents; every consumer of `teamMembers` that the roster split touches;
 whether any other code path sets `deliverableLimit` on a plan change.
