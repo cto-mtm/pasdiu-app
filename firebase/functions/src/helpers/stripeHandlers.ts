@@ -49,10 +49,13 @@ function intervalFieldOf(sub: Stripe.Subscription): { billingInterval?: BillingI
   return interval ? { billingInterval: interval } : {};
 }
 
-/** The three limit fields for a plan, ready to spread into an org update. */
+/**
+ * Every limit field for a plan, ready to spread into an org update. A copy of
+ * the whole PLAN_LIMITS entry on purpose: a hand-picked list is how
+ * `deliverableLimit` was once left behind on every plan change.
+ */
 export function limitsOf(plan: keyof typeof PLAN_LIMITS) {
-  const limits = PLAN_LIMITS[plan];
-  return { seatLimit: limits.seatLimit, clientLimit: limits.clientLimit, taskLimit: limits.taskLimit };
+  return { ...PLAN_LIMITS[plan] };
 }
 
 /** Org ref for a subscription: metadata.orgId, else lookup by subscription id. */

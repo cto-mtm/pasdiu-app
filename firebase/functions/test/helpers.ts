@@ -189,6 +189,7 @@ export async function seedOrg(orgId: string, over: Doc = {}): Promise<void> {
         seatLimit: PLAN_LIMITS.free.seatLimit,
         clientLimit: PLAN_LIMITS.free.clientLimit,
         taskLimit: PLAN_LIMITS.free.taskLimit,
+        deliverableLimit: PLAN_LIMITS.free.deliverableLimit,
         subscriptionStatus: "none",
         ...over,
       })

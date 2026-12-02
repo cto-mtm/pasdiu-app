@@ -102,8 +102,8 @@ describe("billing disabled (no Stripe env)", () => {
     expect(res.body).toEqual({
       enabled: false,
       plans: {
-        studio: { seatLimit: 20, clientLimit: -1, taskLimit: 10000, priceMonthly: 49, priceAnnualTotal: 490 },
-        agency: { seatLimit: -1, clientLimit: -1, taskLimit: -1, priceMonthly: 149, priceAnnualTotal: 1490 },
+        studio: { seatLimit: 20, clientLimit: -1, taskLimit: 10000, deliverableLimit: 2000, priceMonthly: 49, priceAnnualTotal: 490 },
+        agency: { seatLimit: -1, clientLimit: -1, taskLimit: -1, deliverableLimit: -1, priceMonthly: 149, priceAnnualTotal: 1490 },
       },
     });
   });
@@ -276,6 +276,7 @@ describe("POST /billing/webhook (offline-signed events)", () => {
     expect(org.get("seatLimit")).toBe(PLAN_LIMITS.studio.seatLimit);
     expect(org.get("clientLimit")).toBe(PLAN_LIMITS.studio.clientLimit);
     expect(org.get("taskLimit")).toBe(PLAN_LIMITS.studio.taskLimit);
+    expect(org.get("deliverableLimit")).toBe(PLAN_LIMITS.studio.deliverableLimit);
     expect(org.get("subscriptionStatus")).toBe("active");
     expect(org.get("stripeSubscriptionId")).toBe("sub_wh1");
     const end = org.get("currentPeriodEnd") as Timestamp;
@@ -307,6 +308,7 @@ describe("POST /billing/webhook (offline-signed events)", () => {
     expect(org.get("seatLimit")).toBe(PLAN_LIMITS.agency.seatLimit);
     expect(org.get("clientLimit")).toBe(PLAN_LIMITS.agency.clientLimit);
     expect(org.get("taskLimit")).toBe(PLAN_LIMITS.agency.taskLimit);
+    expect(org.get("deliverableLimit")).toBe(PLAN_LIMITS.agency.deliverableLimit);
     expect(org.get("subscriptionStatus")).toBe("active");
   });
 
@@ -363,6 +365,7 @@ describe("POST /billing/webhook (offline-signed events)", () => {
       seatLimit: PLAN_LIMITS.studio.seatLimit,
       clientLimit: PLAN_LIMITS.studio.clientLimit,
       taskLimit: PLAN_LIMITS.studio.taskLimit,
+      deliverableLimit: PLAN_LIMITS.studio.deliverableLimit,
       subscriptionStatus: "active",
       stripeSubscriptionId: "sub_wh5",
     });
@@ -383,6 +386,7 @@ describe("POST /billing/webhook (offline-signed events)", () => {
     expect(org.get("seatLimit")).toBe(PLAN_LIMITS.free.seatLimit);
     expect(org.get("clientLimit")).toBe(PLAN_LIMITS.free.clientLimit);
     expect(org.get("taskLimit")).toBe(PLAN_LIMITS.free.taskLimit);
+    expect(org.get("deliverableLimit")).toBe(PLAN_LIMITS.free.deliverableLimit);
     expect(org.get("subscriptionStatus")).toBe("canceled");
     expect(org.get("stripeSubscriptionId")).toBeUndefined(); // FieldValue.delete()
   });
